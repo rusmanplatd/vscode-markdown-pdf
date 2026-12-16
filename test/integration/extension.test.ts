@@ -393,4 +393,63 @@ suite('Book Project Assembly Tests', () => {
       fs.rmSync(bookDir, { recursive: true, force: true });
     }
   });
+
+  test('should provide book authoring completions, definitions, and diagnostics', async function () {
+    this.timeout(60000);
+
+    const bookDir = path.resolve(FIXTURES_DIR, '_tmp-authoring-test');
+    const ch1Path = path.join(bookDir, 'ch1.md');
+    const bibPath = path.join(bookDir, 'refs.bib');
+    const manifestPath = path.join(bookDir, 'book.yaml');
+
+    fs.mkdirSync(bookDir, { recursive: true });
+    fs.writeFileSync(path.join(bookDir, 'ok.png'), '');
+    fs.writeFileSync(
+      bibPath,
+      '@article{smith2020,\n  author={Jane Smith},\n  year={2020},\n  title={Book Tools}\n}\n',
+    );
+    fs.writeFileSync(
+      ch1Path,
+      [
+        '# Intro',
+        '',
+        '![Ok](ok.png){#fig:ok}',
+        '',
+        'See @fig:ok and @fig:missing and [@smith2020].',
+        'Type @fig:',
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      manifestPath,
+      'academic:\n  bibliography: refs.bib\nsections:\n  mainmatter:\n    - ch1.md\n',
+    );
+
+    try {
+      const doc = await vscode.workspace.openTextDocument(ch1Path);
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand('extension.markdown-pdf.refreshBookOutline');
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
+      const compPos = new vscode.Position(5, 'Type @fig:'.length);
+      const completions = await vscode.commands.executeCommand<vscode.CompletionList>(
+        'vscode.executeCompletionItemProvider',
+        doc.uri,
+        compPos,
+      );
+      assert.ok(completions.items.some((i) => i.label === 'fig:ok'), 'Should suggest fig:ok');
+
+      const defPos = new vscode.Position(4, 'See @fig:'.length);
+      const defs = await vscode.commands.executeCommand<vscode.Location[]>(
+        'vscode.executeDefinitionProvider',
+        doc.uri,
+        defPos,
+      );
+      assert.ok(defs.length > 0 && defs[0].range.start.line === 2, 'Should jump to fig:ok on line 2');
+
+      const diags = vscode.languages.getDiagnostics(doc.uri);
+      assert.ok(diags.some((d) => d.message.includes('fig:missing')), 'Should flag unresolved @fig:missing');
+    } finally {
+      fs.rmSync(bookDir, { recursive: true, force: true });
+    }
+  });
 });

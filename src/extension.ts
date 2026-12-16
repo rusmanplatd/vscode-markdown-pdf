@@ -28,6 +28,8 @@ import { markdownItLists } from './markdown-it-lists';
 import { CitationManager, markdownItCitations } from './citations';
 import { BookAcademicConfig, discoverBookManifest, loadBookManifest } from './book-manifest';
 import { assembleBook } from './book-assembler';
+import { BookAuthoringController } from './book-vscode-adapter';
+import { BookTreeNode } from './book-tree-view';
 import puppeteer from 'puppeteer-core';
 
 const EXTENSION_ROOT = path.join(__dirname, '..');
@@ -109,11 +111,13 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('extension.markdown-pdf.all', async function () { await markdownPdf('all'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.diagnostics', outputDiagnostics),
     vscode.commands.registerCommand('extension.markdown-pdf.exportBook', async function () { await exportBookProject('book'); }),
-    vscode.commands.registerCommand('extension.markdown-pdf.exportChapter', async function () { await exportBookProject('chapter'); }),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportChapter', async function (node?: BookTreeNode) { await exportBookProject('chapter', node?.filePath); }),
   ];
   commands.forEach(function (command) {
     context.subscriptions.push(command);
   });
+
+  new BookAuthoringController(context);
 
   const isConvertOnSave = vscode.workspace.getConfiguration('markdown-pdf')['convertOnSave'];
   if (isConvertOnSave) {
@@ -217,22 +221,30 @@ function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): ut
   };
 }
 
-async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
+async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: string): Promise<void> {
   try {
-    const editor = vscode.window.activeTextEditor;
-    if (!editor) {
-      logger.logWarn('Book export aborted: no active editor.');
-      vscode.window.showWarningMessage('No active Editor!');
-      return;
-    }
-    if (editor.document.languageId !== 'markdown') {
-      logger.logWarn('Book export aborted: active document is not markdown.');
-      vscode.window.showWarningMessage('It is not a markdown mode!');
-      return;
-    }
+    let uri: vscode.Uri;
+    let mdfilename: string;
 
-    const uri = editor.document.uri;
-    const mdfilename = uri.fsPath;
+    if (overrideFilePath) {
+      mdfilename = overrideFilePath;
+      uri = vscode.Uri.file(mdfilename);
+    } else {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        logger.logWarn('Book export aborted: no active editor.');
+        vscode.window.showWarningMessage('No active Editor!');
+        return;
+      }
+      if (editor.document.languageId !== 'markdown') {
+        logger.logWarn('Book export aborted: active document is not markdown.');
+        vscode.window.showWarningMessage('It is not a markdown mode!');
+        return;
+      }
+
+      uri = editor.document.uri;
+      mdfilename = uri.fsPath;
+    }
     if (!utils.isExistsPath(mdfilename)) {
       vscode.window.showWarningMessage('Please save the file to a local folder before exporting.');
       return;
@@ -338,7 +350,8 @@ async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
         vscode.window.showWarningMessage(
           `Current file '${path.basename(mdfilename)}' is not listed in ${path.basename(manifest.manifestPath)}; exporting standalone with book defaults.`
         );
-        const parsed = utils.parseFrontMatter(editor.document.getText());
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const parsed = utils.parseFrontMatter(doc.getText());
         frontMatter = parsed.data;
         const converted = convertMarkdownToHtml(mdfilename, type, parsed, ctx, homeDir);
         if (!converted) {
