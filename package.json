@@ -936,6 +936,11 @@
             "type": "string"
           },
           "markdownDescription": "User-defined KaTeX macros passed to the KaTeX renderer. Example: `{ \"\\\\RR\": \"\\\\mathbb{R}\" }`. See https://katex.org/docs/options.html for details."
+        },
+        "markdown-pdf.outline": {
+          "type": "boolean",
+          "default": true,
+          "description": "pdf only. Generate PDF document outline (bookmarks) from headings."
         }
       }
     }

@@ -872,6 +872,26 @@ describe('utils', function () {
       assert.strictEqual(result.format, 'A4');
       assert.strictEqual(result.width, '');
       assert.strictEqual(result.height, '');
+      assert.strictEqual(result.outline, true);
+    });
+
+    it('should allow disabling PDF outline', function () {
+      const result = utils.buildPdfOptions({
+        path: '/out/test.pdf',
+        width: '',
+        height: '',
+        format: 'A4',
+        orientation: '',
+        scale: 1,
+        displayHeaderFooter: false,
+        headerTemplate: '',
+        footerTemplate: '',
+        printBackground: true,
+        pageRanges: '',
+        margin: { top: '', right: '', bottom: '', left: '' },
+        outline: false,
+      });
+      assert.strictEqual(result.outline, false);
     });
 
     it('should clear format when width is specified', function () {
@@ -1221,46 +1241,53 @@ describe('utils', function () {
   });
 
   describe('buildHtmlViewData', function () {
-    it('should build script tag from mermaidServer', function () {
+    it('should omit mermaid script and init when content has no mermaid containers', function () {
       const result = utils.buildHtmlViewData({
         content: '<h1>Hello</h1>',
         title: 'test.md',
         style: '<style>body{}</style>',
         mermaidServer: 'https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js',
       });
-      assert.strictEqual(result.mermaid, '<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>');
+      assert.strictEqual(result.mermaid, '');
+      assert.strictEqual(result.mermaidInit, '');
     });
 
-    it('should pass through title, style, and content', function () {
+    it('should inject mermaid script and guarded init when content has a mermaid container', function () {
+      const result = utils.buildHtmlViewData({
+        content: '<div class="mermaid">graph TD; A-->B;</div>',
+        title: 'diagram.md',
+        style: '',
+        mermaidServer: 'https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js',
+      });
+      assert.strictEqual(result.mermaid, '\n<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>');
+      assert.match(result.mermaidInit, /typeof mermaid !== 'undefined'/);
+      assert.match(result.mermaidInit, /mermaid\.initialize\(/);
+    });
+
+    it('should escape title and emit escaped authorMeta when author is provided', function () {
       const result = utils.buildHtmlViewData({
         content: '<p>body</p>',
-        title: 'README.md',
+        title: 'Thesis <Draft> & "Notes"',
+        author: 'Jane "J" <Doe>',
         style: '<style>h1{color:red}</style>',
         mermaidServer: '',
       });
-      assert.strictEqual(result.title, 'README.md');
+      assert.strictEqual(result.title, 'Thesis &lt;Draft&gt; &amp; &quot;Notes&quot;');
+      assert.strictEqual(result.authorMeta, '\n<meta name="author" content="Jane &quot;J&quot; &lt;Doe&gt;">');
       assert.strictEqual(result.style, '<style>h1{color:red}</style>');
       assert.strictEqual(result.content, '<p>body</p>');
     });
 
-    it('should handle empty mermaidServer', function () {
-      const result = utils.buildHtmlViewData({
-        content: '',
-        title: '',
-        style: '',
-        mermaidServer: '',
-      });
-      assert.strictEqual(result.mermaid, '<script src=""></script>');
-    });
-
-    it('should pass through empty content fields unchanged', function () {
+    it('should omit authorMeta when author is empty or omitted', function () {
       const result = utils.buildHtmlViewData({
         content: '',
         title: 'empty.md',
+        author: '   ',
         style: '',
         mermaidServer: 'https://example.com/mermaid.js',
       });
       assert.strictEqual(result.title, 'empty.md');
+      assert.strictEqual(result.authorMeta, '');
       assert.strictEqual(result.content, '');
     });
   });
@@ -2143,6 +2170,78 @@ describe('utils', function () {
     it('should return an empty string when KaTeX CSS is missing', function () {
       const result = utils.buildKatexStyleTag('/nonexistent-base-dir-for-test');
       assert.strictEqual(result, '');
+    });
+  });
+
+  describe('resolveDocumentConfig', function () {
+    const baseSettings: utils.DocumentExportSettings = {
+      title: 'chapter.md',
+      format: 'A4',
+      width: '',
+      height: '',
+      orientation: 'portrait',
+      margin: { top: '1.5cm', right: '1cm', bottom: '1cm', left: '1cm' },
+      displayHeaderFooter: true,
+      headerTemplate: '<header/>',
+      footerTemplate: '<footer/>',
+      styles: ['default.css'],
+      outline: true,
+    };
+
+    it('should fall back to workspace settings when front matter is empty', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {});
+      assert.deepStrictEqual(resolved, { ...baseSettings, author: '' });
+    });
+
+    it('should merge front-matter page, margin, metadata, style, and outline overrides', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        title: 'My PhD Thesis',
+        author: 'Jane Doe',
+        format: 'Letter',
+        orientation: 'landscape',
+        margin: { top: '2.5cm', left: '3cm' },
+        displayHeaderFooter: false,
+        headerTemplate: '<div/>',
+        footerTemplate: '<span/>',
+        styles: ['thesis.css'],
+        outline: false,
+      });
+
+      assert.strictEqual(resolved.title, 'My PhD Thesis');
+      assert.strictEqual(resolved.author, 'Jane Doe');
+      assert.strictEqual(resolved.format, 'Letter');
+      assert.strictEqual(resolved.orientation, 'landscape');
+      assert.deepStrictEqual(resolved.margin, {
+        top: '2.5cm',
+        right: '1cm',
+        bottom: '1cm',
+        left: '3cm',
+      });
+      assert.strictEqual(resolved.displayHeaderFooter, false);
+      assert.strictEqual(resolved.headerTemplate, '<div/>');
+      assert.strictEqual(resolved.footerTemplate, '<span/>');
+      assert.deepStrictEqual(resolved.styles, ['thesis.css']);
+      assert.strictEqual(resolved.outline, false);
+    });
+
+    it('should accept a single string for front-matter styles', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, { styles: 'book.css' });
+      assert.deepStrictEqual(resolved.styles, ['book.css']);
+    });
+
+    it('should ignore malformed front-matter values and fall back safely', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        title: '   ',
+        author: 42,
+        format: 123,
+        orientation: 'diagonal',
+        margin: '2cm',
+        displayHeaderFooter: 'yes',
+        styles: [1, 2],
+        outline: 'false',
+      });
+
+      assert.deepStrictEqual(resolved, { ...baseSettings, author: '' });
     });
   });
 });

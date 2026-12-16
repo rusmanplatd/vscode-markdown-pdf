@@ -97,4 +97,76 @@ describe('markdownItInclude', () => {
     const src = 'Text with a stray `backtick here.\n\n```txt\n```\n\nLater text with `ok`.';
     assert.equal(expand(src, tmpDir), src);
   });
+
+  it('strips leading YAML front matter from included files while keeping body thematic breaks', () => {
+    fs.mkdirSync(path.join(tmpDir, 'chapters'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, 'chapters', 'ch1.md'),
+      '---\ntitle: Chapter 1\nauthor: Jane Doe\n---\n# Intro\n\n---\n\nBody text.\n',
+    );
+    const out = expand(':[ch1](chapters/ch1.md)', tmpDir);
+    assert.equal(out, '# Intro\n\n---\n\nBody text.');
+  });
+
+  it('rebases relative Markdown and HTML image paths in nested subdirectories', () => {
+    fs.mkdirSync(path.join(tmpDir, 'chapters', 'sub'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, 'chapters', 'ch2.md'),
+      [
+        '![Pipe](img/pipe.png "Pipeline")',
+        '![Spaces](<img/my fig.png>)',
+        '<img src="img/raw.svg" alt="raw">',
+        "<img class='fig' src='../shared/logo.png'>",
+        ':[sub](sub/sec.md)',
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, 'chapters', 'sub', 'sec.md'),
+      '![Deep](fig.png)\n',
+    );
+
+    const out = expand(':[ch2](chapters/ch2.md)', tmpDir);
+    assert.equal(
+      out,
+      [
+        '![Pipe](chapters/img/pipe.png "Pipeline")',
+        '![Spaces](<chapters/img/my fig.png>)',
+        '<img src="chapters/img/raw.svg" alt="raw">',
+        "<img class='fig' src='shared/logo.png'>",
+        '![Deep](chapters/sub/fig.png)',
+      ].join('\n'),
+    );
+  });
+
+  it('leaves external URLs, data URIs, absolute paths, and code regions untouched when rebasing', () => {
+    fs.mkdirSync(path.join(tmpDir, 'chapters'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, 'chapters', 'ch3.md'),
+      [
+        '![Web](https://example.com/a.png)',
+        '![Data](data:image/png;base64,AAAA)',
+        '![Abs](/assets/a.png)',
+        '`![Inline](img/a.png)`',
+        '```md',
+        '![Fenced](img/b.png)',
+        '<img src="img/c.png">',
+        '```',
+      ].join('\n'),
+    );
+
+    const out = expand(':[ch3](chapters/ch3.md)', tmpDir);
+    assert.equal(
+      out,
+      [
+        '![Web](https://example.com/a.png)',
+        '![Data](data:image/png;base64,AAAA)',
+        '![Abs](/assets/a.png)',
+        '`![Inline](img/a.png)`',
+        '```md',
+        '![Fenced](img/b.png)',
+        '<img src="img/c.png">',
+        '```',
+      ].join('\n'),
+    );
+  });
 });
