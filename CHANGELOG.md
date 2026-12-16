@@ -1,5 +1,20 @@
 # Change Log
 
+## 2.3.0 (2026/12/16)
+
+### Changes
+
+* Add YAML front-matter export overrides (`title`, `author`, `format`, `width`, `height`, `orientation`, `margin`, `displayHeaderFooter`, `headerTemplate`, `footerTemplate`, `styles`, `outline`) and `markdown-pdf.outline` (default `true`) for clickable PDF heading bookmarks
+* Add multi-file book & thesis project assembly via `book.yaml` / `markdown-pdf.book.yaml` (`frontmatter`, `mainmatter` with flat chapters or `parts`, `backmatter`), plus `Markdown PDF: Export Book` and `Markdown PDF: Export Current Chapter` (fast draft mode) commands
+* Add academic writing engine: Markdown footnotes (`[^1]`, `^[inline]`), two-pass auto-numbering & cross-references (`@fig:`, `@tbl:`, `@eq:`, `@sec:`, `\label{eq:...}`), generated lists (`[[TOC]]`, `[[LOF]]`, `[[LOT]]`), and pure-JS BibTeX / CSL-JSON citations & bibliographies (`[@key]`, `@key`, `[-@key]`, `apa`/`ieee`/`chicago`/`vancouver`/custom `.csl`)
+* Add opt-in Paged.js CSS Paged Media layout engine (`markdown-pdf.layout.engine: "paged"`) with named `@page` groups, Roman-to-Arabic page numbering, running headers, duplex margins, `target-counter()` TOC page numbers, page-bottom footnotes, and built-in `thesis`, `book`, and `novel` typography presets
+* Add Book Authoring UX: conditional `Book Outline` Explorer view with per-chapter and total word counts, `@ref` / `@cite` autocomplete, hover previews, Go-to-Definition (`F12`), and real-time diagnostics (`markdown-pdf.authoring.diagnostics`)
+
+### Fixes
+
+* Fix `markdown-it-include` (`:[alt](path)`) to strip YAML front matter from included files and rebase relative image paths against each included file's directory
+* Guard Mermaid script injection and initialization so documents without Mermaid diagrams or exported offline do not hit remote CDN scripts or throw `ReferenceError`
+
 ## 2.2.0 (2026/07/28)
 
 ### Breaking Changes
