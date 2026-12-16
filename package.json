@@ -971,6 +971,41 @@
           "type": "boolean",
           "default": true,
           "description": "pdf only. Generate PDF document outline (bookmarks) from headings."
+        },
+        "markdown-pdf.academic.footnotes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Markdown footnotes ([^1], ^[inline])."
+        },
+        "markdown-pdf.academic.numbering": {
+          "type": "string",
+          "enum": [
+            "chapter",
+            "flat",
+            "none"
+          ],
+          "default": "flat",
+          "description": "Numbering style for labeled figures, tables, and equations."
+        },
+        "markdown-pdf.academic.sectionNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Prepend hierarchical section numbers (e.g. 1.2) to headings."
+        },
+        "markdown-pdf.academic.tocDepth": {
+          "type": "number",
+          "default": 3,
+          "description": "Maximum heading depth included in [[TOC]] / book toc."
+        },
+        "markdown-pdf.academic.bibliography": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a BibTeX (.bib) or CSL-JSON bibliography file."
+        },
+        "markdown-pdf.academic.csl": {
+          "type": "string",
+          "default": "apa",
+          "description": "Citation style preset (apa, ieee, chicago, vancouver, harvard) or path to a .csl file."
         }
       }
     }
@@ -1002,6 +1037,9 @@
     "typescript": "^6.0.2"
   },
   "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-bibtex": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
     "@vscode/markdown-it-katex": "^1.1.2",
     "emoji-images": "^0.1.1",
     "highlight.js": "^11.11.1",

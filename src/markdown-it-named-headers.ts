@@ -70,7 +70,9 @@ export function markdownItNamedHeaders(md: MarkdownIt, options?: NamedHeadersOpt
       slugCounts.set(baseSlug, 0);
     }
 
-    tokens[idx].attrSet('id', slug);
+    if (!tokens[idx].attrGet('id')) {
+      tokens[idx].attrSet('id', slug);
+    }
 
     if (originalHeadingOpen) {
       return originalHeadingOpen.call(this, tokens, idx, renderOptions, env, self);
