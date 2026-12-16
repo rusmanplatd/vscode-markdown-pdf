@@ -33,6 +33,14 @@ This VS Code extension converts Markdown files to pdf, html, png or jpeg files.
 
 Highlights of new features and improvements since v2. See [Breaking Changes](#breaking-changes) for changes that may affect existing behavior.
 
+### 2.3.0
+
+- Add `book.yaml` multi-file book & thesis assembly with `Export Book` and `Export Current Chapter` commands ([details](#features))
+- Add academic writing support: footnotes, BibTeX/CSL citations, numbered figures/tables/equations, cross-references, and generated TOC/LOF/LOT ([details](#features))
+- Add opt-in Paged.js book layout engine with Roman-to-Arabic numbering, duplex margins, and `thesis` / `book` / `novel` presets ([details](#options))
+- Add `Book Outline` sidebar view, `@ref`/`@cite` IntelliSense, and live authoring diagnostics ([details](#features))
+- Add PDF outline bookmarks (`markdown-pdf.outline`), front-matter export overrides, and per-chapter include image path resolution ([details](#options))
+
 ### 2.2.0
 
 - Improve error notifications with actionable hints and a Show Details button ([details](#how-do-i-troubleshoot-a-failed-export))
