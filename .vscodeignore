@@ -43,3 +43,5 @@ node_modules/**
 !node_modules/emoji-images/pngs/**
 !node_modules/highlight.js/styles/
 !node_modules/highlight.js/styles/**
+!node_modules/pagedjs/dist/
+!node_modules/pagedjs/dist/paged.polyfill.js

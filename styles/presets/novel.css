@@ -1,0 +1,40 @@
+/* Trade / Novel Typography Preset */
+
+body {
+  font-family: Georgia, "Palatino Linotype", Palatino, serif;
+  font-size: 10.5pt;
+  line-height: 1.48;
+  color: #111;
+  text-align: justify;
+  padding: 0;
+}
+
+p {
+  margin: 0;
+  text-indent: 1.4em;
+}
+
+h1 + p,
+h2 + p,
+hr + p {
+  text-indent: 0;
+}
+
+h1 {
+  font-size: 18pt;
+  font-weight: normal;
+  text-align: center;
+  margin: 2.5em 0 1.5em;
+}
+
+hr {
+  border: none;
+  text-align: center;
+  margin: 1.5em 0;
+}
+
+hr::before {
+  content: "* * *";
+  letter-spacing: 0.4em;
+  color: #555;
+}

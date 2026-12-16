@@ -894,6 +894,26 @@ describe('utils', function () {
       assert.strictEqual(result.outline, false);
     });
 
+    it('should enable preferCSSPageSize and disable displayHeaderFooter in paged mode', function () {
+      const result = utils.buildPdfOptions({
+        path: '/out/book.pdf',
+        width: '',
+        height: '',
+        format: 'A4',
+        orientation: '',
+        scale: 1,
+        displayHeaderFooter: true,
+        headerTemplate: '',
+        footerTemplate: '',
+        printBackground: true,
+        pageRanges: '',
+        margin: { top: '', right: '', bottom: '', left: '' },
+        preferCSSPageSize: true,
+      });
+      assert.strictEqual(result.preferCSSPageSize, true);
+      assert.strictEqual(result.displayHeaderFooter, false);
+    });
+
     it('should clear format when width is specified', function () {
       const result = utils.buildPdfOptions({
         path: '/out/test.pdf',
@@ -1289,6 +1309,19 @@ describe('utils', function () {
       assert.strictEqual(result.title, 'empty.md');
       assert.strictEqual(result.authorMeta, '');
       assert.strictEqual(result.content, '');
+      assert.strictEqual(result.pagedScripts, '');
+    });
+
+    it('should inject PagedConfig and paged.polyfill.js when pagedPolyfillUrl is provided', function () {
+      const result = utils.buildHtmlViewData({
+        content: '<p>Book</p>',
+        title: 'book.md',
+        style: '',
+        mermaidServer: '',
+        pagedPolyfillUrl: 'file:///ext/node_modules/pagedjs/dist/paged.polyfill.js',
+      });
+      assert.match(result.pagedScripts, /window\.PagedConfig = \{ auto: false \};/);
+      assert.match(result.pagedScripts, /<script src="file:\/\/\/ext\/node_modules\/pagedjs\/dist\/paged\.polyfill\.js"><\/script>/);
     });
   });
 
@@ -2186,6 +2219,9 @@ describe('utils', function () {
       footerTemplate: '<footer/>',
       styles: ['default.css'],
       outline: true,
+      layoutEngine: 'standard',
+      layoutPreset: 'none',
+      duplex: false,
     };
 
     it('should fall back to workspace settings when front matter is empty', function () {
@@ -2261,6 +2297,49 @@ describe('utils', function () {
       assert.strictEqual(resolved.margin.top, '2.5cm');
       assert.strictEqual(resolved.margin.left, '2cm');
       assert.deepStrictEqual(resolved.styles, ['/book/thesis.css']);
+    });
+
+    it('should resolve layoutEngine, layoutPreset, duplex, and generate @page CSS', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        layout: { engine: 'paged', preset: 'thesis', duplex: true },
+        margin: { inner: '3.5cm', outer: '2.5cm' },
+      });
+      assert.strictEqual(resolved.layoutEngine, 'paged');
+      assert.strictEqual(resolved.layoutPreset, 'thesis');
+      assert.strictEqual(resolved.duplex, true);
+
+      const css = utils.buildPagedPageCss(resolved);
+      assert.match(css, /size: A4;/);
+      assert.match(css, /@page :left/);
+      assert.match(css, /margin-right: 3\.5cm;/);
+      assert.match(css, /@page :right/);
+      assert.match(css, /margin-left: 3\.5cm;/);
+    });
+
+    it('should load paged-base and preset CSS before user styles in buildStyleTags', function () {
+      const baseDir = path.resolve(__dirname, '..', '..');
+      const tags = utils.buildStyleTags({
+        includeDefaultStyles: true,
+        highlight: false,
+        highlightStyle: '',
+        markdownStyles: [],
+        markdownPdfStyles: ['user-override.css'],
+        baseDir,
+        layoutEngine: 'paged',
+        layoutPreset: 'thesis',
+        pagedPageCss: '<style>@page { size: Letter; }</style>',
+        resolveHrefFn: (href) => `file:///${href}`,
+      });
+
+      const pagedBaseIdx = tags.indexOf('Shared CSS Paged Media rules');
+      const thesisIdx = tags.indexOf('Academic Thesis Typography Preset');
+      const pageCssIdx = tags.indexOf('size: Letter;');
+      const userIdx = tags.indexOf('file:///user-override.css');
+
+      assert.ok(pagedBaseIdx >= 0, 'paged-base.css should be included');
+      assert.ok(thesisIdx > pagedBaseIdx, 'thesis.css should load after paged-base.css');
+      assert.ok(pageCssIdx > thesisIdx, '@page config CSS should load after preset');
+      assert.ok(userIdx > pageCssIdx, 'user styles should load last to override presets');
     });
   });
 });

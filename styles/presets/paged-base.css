@@ -1,0 +1,153 @@
+/* Shared CSS Paged Media rules for Paged.js book & thesis pagination */
+
+@page {
+  @bottom-center {
+    content: counter(page);
+    font-size: 9pt;
+    color: #444;
+  }
+  @footnote {
+    border-top: 0.5pt solid #888;
+    padding-top: 0.4em;
+    margin-top: 0.6em;
+  }
+}
+
+@page cover {
+  @top-left { content: none; }
+  @top-center { content: none; }
+  @top-right { content: none; }
+  @bottom-left { content: none; }
+  @bottom-center { content: none; }
+  @bottom-right { content: none; }
+}
+
+@page frontmatter {
+  @bottom-center {
+    content: counter(page, lower-roman);
+    font-size: 9pt;
+    color: #444;
+  }
+}
+
+@page main {
+  @bottom-center {
+    content: counter(page);
+    font-size: 9pt;
+    color: #444;
+  }
+}
+
+section.cover {
+  page: cover;
+}
+
+section.frontmatter {
+  page: frontmatter;
+}
+
+section.part,
+section.chapter,
+section.backmatter {
+  page: main;
+}
+
+section.chapter:first-of-type {
+  counter-reset: page 1;
+}
+
+section.chapter > h1:first-child,
+section.chapter > h2:first-child {
+  string-set: chapter-title content(text);
+}
+
+/* Table of Contents, List of Figures, List of Tables with real page numbers */
+nav.toc ul,
+nav.lof ul,
+nav.lot ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+nav.toc li.toc-level-2 { padding-left: 1.2em; }
+nav.toc li.toc-level-3 { padding-left: 2.4em; }
+nav.toc li.toc-level-4 { padding-left: 3.6em; }
+
+nav.toc a,
+nav.lof a,
+nav.lot a {
+  display: flex;
+  justify-content: space-between;
+  text-decoration: none;
+  color: inherit;
+}
+
+nav.toc a::after,
+nav.lof a::after,
+nav.lot a::after {
+  content: leader('.') target-counter(attr(href), page);
+  margin-left: 0.5em;
+}
+
+/* Page-bottom footnotes */
+span.footnote {
+  float: footnote;
+  font-size: 8.5pt;
+  line-height: 1.35;
+}
+
+::footnote-call {
+  content: counter(footnote);
+  font-size: 75%;
+  vertical-align: super;
+  line-height: 0;
+}
+
+::footnote-marker {
+  content: counter(footnote) ". ";
+  font-size: 8.5pt;
+}
+
+/* Print break hygiene */
+h1, h2, h3, h4 {
+  break-after: avoid;
+}
+
+p {
+  orphans: 3;
+  widows: 3;
+}
+
+figure,
+.equation,
+.callout,
+tr {
+  break-inside: avoid;
+}
+
+thead {
+  display: table-header-group;
+}
+
+img {
+  max-width: 100%;
+  max-height: 85vh;
+  object-fit: contain;
+}
+
+.equation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 1em 0;
+}
+
+.equation .eq-body {
+  flex: 1;
+  text-align: center;
+}
+
+.equation .eq-number {
+  margin-left: 1em;
+  white-space: nowrap;
+}
