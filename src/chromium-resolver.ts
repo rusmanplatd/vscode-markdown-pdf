@@ -3,7 +3,14 @@
 // browser cache.
 import fs from 'fs';
 import path from 'path';
-import * as PB from '@puppeteer/browsers';
+import * as defaultPB from '@puppeteer/browsers';
+
+let PB: typeof defaultPB = defaultPB;
+
+/** Overrides @puppeteer/browsers functions for unit tests; pass null to restore defaults. */
+export function setBrowsersForTesting(overrides: Partial<typeof defaultPB> | null): void {
+  PB = overrides ? { ...defaultPB, ...overrides } : defaultPB;
+}
 import { logInfo, logWarn, logError } from './logger';
 import type { ChromiumSource } from './diagnostics';
 
@@ -174,6 +181,7 @@ export function resetLatestBuildIdCache(): void {
   cachedLatestFetchFailed = false;
   cachedLatestFetchNetworkError = false;
   jsonFetcher = defaultJsonFetcher;
+  PB = defaultPB;
 }
 
 /** Fetches the latest Chrome Stable build id from Chrome for Testing API. Memoizes per session. */

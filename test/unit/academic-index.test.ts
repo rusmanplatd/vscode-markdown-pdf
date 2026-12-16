@@ -5,7 +5,7 @@ import markdownItKatex from '@vscode/markdown-it-katex';
 import { AcademicIndex, indexMarkdownSource } from '../../src/academic-index';
 
 describe('academic-index', () => {
-  function createMd(): markdownIt {
+  function createMd(): markdownIt.MarkdownIt {
     const md = markdownIt();
     md.use(markdownItKatex, { enableBareBlocks: true, enableMathBlockInHtml: false });
     return md;

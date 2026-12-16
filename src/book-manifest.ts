@@ -2,7 +2,7 @@
 // and validation. Kept free of 'vscode' imports for fast unit testing.
 import fs from 'fs';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import type { DocumentExportSettings, MarginConfig } from './utils';
 import type { AcademicNumberingMode } from './academic-index';
 

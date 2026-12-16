@@ -1,5 +1,11 @@
 # Change Log
 
+## 2.3.1 (2026/12/16)
+
+### Changes
+
+* Update all runtime and development dependencies to their latest versions (`highlight.js`, `js-yaml`, `katex`, `markdown-it`, `markdown-it-emoji`, `puppeteer-core`, `typescript`, `esbuild`, `tsx`, `@types/node`, `@types/vscode`, `@vscode/test-cli`, `@vscode/test-electron`)
+
 ## 2.3.0 (2026/12/16)
 
 ### Changes

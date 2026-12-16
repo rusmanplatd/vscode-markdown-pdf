@@ -1,7 +1,6 @@
 // markdown-it plugin: renders GitHub-style task list checkboxes, turning
 // lines like `[ ] item` or `[x] item` into <input type="checkbox"> elements.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 
 const CHECKBOX_PATTERN = /^\[(X|\s|_|-)\]\s?/i;
 

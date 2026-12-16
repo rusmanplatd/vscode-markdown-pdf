@@ -2,11 +2,11 @@
   "name": "markdown-pdf",
   "displayName": "Markdown PDF",
   "description": "Convert Markdown to PDF",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "publisher": "yzane",
   "icon": "images/icon.png",
   "engines": {
-    "vscode": "^1.110.0"
+    "vscode": "^1.150.0"
   },
   "categories": [
     "Other"
@@ -1092,15 +1092,14 @@
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
-    "@types/markdown-it": "^14.1.2",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^25.5.2",
-    "@types/vscode": "^1.110.0",
-    "@vscode/test-cli": "^0.0.12",
-    "@vscode/test-electron": "^2.5.2",
-    "esbuild": "^0.28.0",
-    "tsx": "^4.21.0",
-    "typescript": "^6.0.2"
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^3.1.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "@citation-js/core": "^0.9.0",
@@ -1108,15 +1107,15 @@
     "@citation-js/plugin-csl": "^0.9.0",
     "@vscode/markdown-it-katex": "^1.1.2",
     "emoji-images": "^0.1.1",
-    "highlight.js": "^11.11.1",
-    "js-yaml": "^4.1.1",
-    "katex": "^0.16.45",
-    "markdown-it": "^14.1.1",
+    "highlight.js": "^11.13.0",
+    "js-yaml": "^5.6.0",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.1.0",
     "markdown-it-container": "^4.0.0",
-    "markdown-it-emoji": "^3.0.0",
+    "markdown-it-emoji": "^3.1.0",
     "markdown-it-plantuml": "^1.4.1",
     "pagedjs": "^0.4.3",
     "plantuml-encoder": "^1.4.0",
-    "puppeteer-core": "^24.40.0"
+    "puppeteer-core": "^26.2.0"
   }
 }
