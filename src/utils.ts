@@ -620,36 +620,60 @@ function pickStyles(value: unknown, fallback: string[]): string[] {
 }
 
 /**
- * Merges base VS Code export settings with per-document YAML front-matter
- * overrides, ignoring any front-matter fields with unexpected types.
+ * Merges base VS Code export settings, optional book.yaml defaults, and
+ * per-document YAML front-matter overrides (`settings < bookConfig < frontMatter`),
+ * ignoring any front-matter fields with unexpected types.
  */
 export function resolveDocumentConfig(
   settings: DocumentExportSettings,
   frontMatter: Record<string, unknown>,
+  bookConfig?: Partial<DocumentExportSettings>,
 ): ResolvedDocumentConfig {
+  const base: DocumentExportSettings = bookConfig
+    ? {
+        title: bookConfig.title ?? settings.title,
+        author: bookConfig.author ?? settings.author,
+        format: bookConfig.format ?? settings.format,
+        width: bookConfig.width ?? settings.width,
+        height: bookConfig.height ?? settings.height,
+        orientation: bookConfig.orientation ?? settings.orientation,
+        margin: {
+          top: bookConfig.margin?.top ?? settings.margin.top,
+          right: bookConfig.margin?.right ?? settings.margin.right,
+          bottom: bookConfig.margin?.bottom ?? settings.margin.bottom,
+          left: bookConfig.margin?.left ?? settings.margin.left,
+        },
+        displayHeaderFooter: bookConfig.displayHeaderFooter ?? settings.displayHeaderFooter,
+        headerTemplate: bookConfig.headerTemplate ?? settings.headerTemplate,
+        footerTemplate: bookConfig.footerTemplate ?? settings.footerTemplate,
+        styles: bookConfig.styles ?? settings.styles,
+        outline: bookConfig.outline ?? settings.outline,
+      }
+    : settings;
+
   const fmMargin = isPlainRecord(frontMatter.margin) ? frontMatter.margin : undefined;
   const orientation = frontMatter.orientation === 'portrait' || frontMatter.orientation === 'landscape'
     ? frontMatter.orientation
-    : settings.orientation;
+    : base.orientation;
 
   return {
-    title: pickString(frontMatter.title, settings.title, true),
-    author: pickString(frontMatter.author, settings.author ?? '', true),
-    format: pickString(frontMatter.format, settings.format, true),
-    width: pickString(frontMatter.width, settings.width),
-    height: pickString(frontMatter.height, settings.height),
+    title: pickString(frontMatter.title, base.title, true),
+    author: pickString(frontMatter.author, base.author ?? '', true),
+    format: pickString(frontMatter.format, base.format, true),
+    width: pickString(frontMatter.width, base.width),
+    height: pickString(frontMatter.height, base.height),
     orientation,
     margin: {
-      top: fmMargin ? pickString(fmMargin.top, settings.margin.top) : settings.margin.top,
-      right: fmMargin ? pickString(fmMargin.right, settings.margin.right) : settings.margin.right,
-      bottom: fmMargin ? pickString(fmMargin.bottom, settings.margin.bottom) : settings.margin.bottom,
-      left: fmMargin ? pickString(fmMargin.left, settings.margin.left) : settings.margin.left,
+      top: fmMargin ? pickString(fmMargin.top, base.margin.top) : base.margin.top,
+      right: fmMargin ? pickString(fmMargin.right, base.margin.right) : base.margin.right,
+      bottom: fmMargin ? pickString(fmMargin.bottom, base.margin.bottom) : base.margin.bottom,
+      left: fmMargin ? pickString(fmMargin.left, base.margin.left) : base.margin.left,
     },
-    displayHeaderFooter: pickBoolean(frontMatter.displayHeaderFooter, settings.displayHeaderFooter),
-    headerTemplate: pickString(frontMatter.headerTemplate, settings.headerTemplate),
-    footerTemplate: pickString(frontMatter.footerTemplate, settings.footerTemplate),
-    styles: pickStyles(frontMatter.styles, settings.styles),
-    outline: pickBoolean(frontMatter.outline, settings.outline),
+    displayHeaderFooter: pickBoolean(frontMatter.displayHeaderFooter, base.displayHeaderFooter),
+    headerTemplate: pickString(frontMatter.headerTemplate, base.headerTemplate),
+    footerTemplate: pickString(frontMatter.footerTemplate, base.footerTemplate),
+    styles: pickStyles(frontMatter.styles, base.styles),
+    outline: pickBoolean(frontMatter.outline, base.outline),
   };
 }
 
