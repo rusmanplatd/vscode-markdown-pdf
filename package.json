@@ -80,14 +80,31 @@
       {
         "command": "extension.markdown-pdf.exportBook",
         "title": "Markdown PDF: Export Book",
-        "group": "markdown-pdf"
+        "group": "markdown-pdf",
+        "icon": "$(book)"
       },
       {
         "command": "extension.markdown-pdf.exportChapter",
         "title": "Markdown PDF: Export Current Chapter",
-        "group": "markdown-pdf"
+        "group": "markdown-pdf",
+        "icon": "$(file-pdf)"
+      },
+      {
+        "command": "extension.markdown-pdf.refreshBookOutline",
+        "title": "Markdown PDF: Refresh Book Outline",
+        "group": "markdown-pdf",
+        "icon": "$(refresh)"
       }
     ],
+    "views": {
+      "explorer": [
+        {
+          "id": "markdownPdf.bookOutline",
+          "name": "Book Outline",
+          "when": "markdownPdf.hasBookManifest"
+        }
+      ]
+    },
     "menus": {
       "commandPalette": [
         {
@@ -166,6 +183,25 @@
           "when": "resourceLangId == markdown",
           "command": "extension.markdown-pdf.exportChapter",
           "group": "markdown-pdf@8"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "extension.markdown-pdf.exportBook",
+          "when": "view == markdownPdf.bookOutline",
+          "group": "navigation@1"
+        },
+        {
+          "command": "extension.markdown-pdf.refreshBookOutline",
+          "when": "view == markdownPdf.bookOutline",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "extension.markdown-pdf.exportChapter",
+          "when": "view == markdownPdf.bookOutline && viewItem == bookChapter",
+          "group": "inline"
         }
       ]
     },
@@ -1031,6 +1067,11 @@
           "type": "boolean",
           "default": false,
           "description": "Enable mirrored left/right margins and alternating running headers in paged mode."
+        },
+        "markdown-pdf.authoring.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable real-time editor warnings for unresolved cross-references, missing citation keys, duplicate labels, and missing assets."
         }
       }
     }
