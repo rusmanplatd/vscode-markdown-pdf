@@ -3,11 +3,25 @@
 import fs from 'fs';
 import path from 'path';
 import { BookManifest, RESERVED_SECTION_TOKENS } from './book-manifest';
+import { AcademicIndex } from './academic-index';
+import { replaceBookListPlaceholders } from './markdown-it-lists';
+import { CitationManager, replaceBookBibliographyPlaceholder } from './citations';
 import { parseFrontMatter } from './utils';
+
+export interface AssembleChapterRenderContext {
+  chapterIndex: number;
+  academicIndex?: AcademicIndex;
+  citedKeys?: Set<string>;
+}
 
 export interface AssembleBookOptions {
   manifest: BookManifest;
-  renderMarkdown: (markdownBody: string, filePath: string) => string;
+  renderMarkdown: (markdownBody: string, filePath: string, context?: AssembleChapterRenderContext) => string;
+  /** Optional Pass-1 indexer invoked across all mainmatter chapters before rendering. */
+  indexChapter?: (markdownBody: string, filePath: string, chapterIndex: number) => void;
+  academicIndex?: AcademicIndex;
+  citationManager?: CitationManager;
+  citedKeys?: Set<string>;
   /** Optional absolute or bookRoot-relative path to assemble only that chapter as a draft. */
   chapterPath?: string;
 }
@@ -54,18 +68,24 @@ function renderFileSection(
   entryPath: string,
   role: 'frontmatter' | 'chapter' | 'backmatter',
   bookRoot: string,
-  renderMarkdown: (markdownBody: string, filePath: string) => string,
+  renderMarkdown: AssembleBookOptions['renderMarkdown'],
   options?: {
     chapterIndex?: number;
     partTitle?: string;
     headingShift?: number;
+    academicIndex?: AcademicIndex;
+    citedKeys?: Set<string>;
   },
 ): { section: AssembledSection; frontMatter: Record<string, unknown> } {
   const absPath = path.resolve(bookRoot, entryPath);
   const relPosix = path.relative(bookRoot, absPath).split(path.sep).join('/');
   const raw = fs.readFileSync(absPath, 'utf8');
   const parsed = parseFrontMatter(raw);
-  let bodyHtml = renderMarkdown(parsed.content, absPath);
+  let bodyHtml = renderMarkdown(parsed.content, absPath, {
+    chapterIndex: options?.chapterIndex ?? 0,
+    academicIndex: options?.academicIndex,
+    citedKeys: options?.citedKeys,
+  });
   if (options?.headingShift) {
     bodyHtml = shiftHeadingLevels(bodyHtml, options.headingShift);
   }
@@ -102,12 +122,26 @@ function renderGeneratedPlaceholder(token: string, groupRole: 'frontmatter' | 'b
  * Assembles all sections (or a single draft chapter) defined in a BookManifest.
  */
 export function assembleBook(options: AssembleBookOptions): AssembledBook {
-  const { manifest, renderMarkdown } = options;
+  const { manifest, renderMarkdown, indexChapter, academicIndex, citationManager, citedKeys } = options;
   const targetChapterPath = options.chapterPath
     ? path.resolve(manifest.bookRoot, options.chapterPath)
     : null;
   const isDraftMode = targetChapterPath !== null;
   const hasParts = manifest.sections.mainmatter.some((entry) => typeof entry !== 'string');
+
+  // Optional Pass 1: index all mainmatter chapters in order (even in single-chapter draft mode)
+  if (indexChapter) {
+    let pass1Chapter = 0;
+    for (const entry of manifest.sections.mainmatter) {
+      const chapters = typeof entry === 'string' ? [entry] : entry.chapters;
+      for (const ch of chapters) {
+        pass1Chapter += 1;
+        const absPath = path.resolve(manifest.bookRoot, ch);
+        const parsed = parseFrontMatter(fs.readFileSync(absPath, 'utf8'));
+        indexChapter(parsed.content, absPath, pass1Chapter);
+      }
+    }
+  }
 
   const sections: AssembledSection[] = [];
   let chapterFound = false;
@@ -137,6 +171,8 @@ export function assembleBook(options: AssembleBookOptions): AssembledBook {
       chapterIndex,
       partTitle,
       headingShift: hasParts ? 1 : 0,
+      academicIndex,
+      citedKeys,
     });
     if (targetChapterPath && absPath === targetChapterPath) {
       activeChapterFrontMatter = rendered.frontMatter;
@@ -171,7 +207,13 @@ export function assembleBook(options: AssembleBookOptions): AssembledBook {
     }
   }
 
-  const html = sections.map((s) => s.html).join('\n<div class="page"></div>\n');
+  let html = sections.map((s) => s.html).join('\n<div class="page"></div>\n');
+  if (!isDraftMode && academicIndex) {
+    html = replaceBookListPlaceholders(html, academicIndex);
+  }
+  if (!isDraftMode && citationManager && citedKeys) {
+    html = replaceBookBibliographyPlaceholder(html, citationManager, citedKeys);
+  }
 
   return {
     html,

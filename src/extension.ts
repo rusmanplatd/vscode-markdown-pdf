@@ -21,7 +21,12 @@ import { mathFencePlugin } from './markdown-it-math-fence';
 import { mathBracketsPlugin } from './markdown-it-math-brackets';
 import { renderMath } from './math-renderer';
 import { markdownItInclude } from './markdown-it-include';
-import { discoverBookManifest, loadBookManifest } from './book-manifest';
+import { markdownItFootnotes } from './markdown-it-footnotes';
+import { AcademicConfig, AcademicIndex, AcademicNumberingMode, indexMarkdownSource } from './academic-index';
+import { markdownItCrossref } from './markdown-it-crossref';
+import { markdownItLists } from './markdown-it-lists';
+import { CitationManager, markdownItCitations } from './citations';
+import { BookAcademicConfig, discoverBookManifest, loadBookManifest } from './book-manifest';
 import { assembleBook } from './book-assembler';
 import puppeteer from 'puppeteer-core';
 
@@ -122,6 +127,66 @@ export function activate(context: vscode.ExtensionContext): void {
 export function deactivate(): void {
 }
 
+interface AcademicRuntimeContext {
+  config: AcademicConfig;
+  footnotes: boolean;
+  index?: AcademicIndex;
+  chapterIndex?: number;
+  citationManager?: CitationManager;
+  citedKeys?: Set<string>;
+}
+
+function resolveAcademicSettings(
+  uri: vscode.Uri | undefined,
+  frontMatter: Record<string, unknown>,
+  bookAcademic?: BookAcademicConfig,
+): { config: AcademicConfig; footnotes: boolean; bibliography: string[]; csl: string } {
+  const cfg = vscode.workspace.getConfiguration('markdown-pdf.academic', uri);
+  const fmBib = frontMatter['bibliography'];
+  let bibliography: string[] = [];
+  if (typeof fmBib === 'string' && fmBib.trim()) {
+    bibliography = [fmBib.trim()];
+  } else if (Array.isArray(fmBib) && fmBib.every((b) => typeof b === 'string')) {
+    bibliography = fmBib.map((b) => b.trim()).filter(Boolean);
+  } else if (bookAcademic?.bibliography && bookAcademic.bibliography.length > 0) {
+    bibliography = bookAcademic.bibliography;
+  } else {
+    const settingBib = cfg.get<string>('bibliography', '');
+    if (typeof settingBib === 'string' && settingBib.trim()) {
+      bibliography = [settingBib.trim()];
+    }
+  }
+
+  const numberingRaw = (typeof frontMatter['numbering'] === 'string' ? frontMatter['numbering'] : undefined)
+    ?? bookAcademic?.numbering
+    ?? cfg.get<AcademicNumberingMode>('numbering', 'flat');
+  const numbering: AcademicNumberingMode = (numberingRaw === 'chapter' || numberingRaw === 'flat' || numberingRaw === 'none')
+    ? numberingRaw
+    : 'flat';
+
+  const sectionNumbers = typeof frontMatter['sectionNumbers'] === 'boolean'
+    ? frontMatter['sectionNumbers']
+    : (bookAcademic?.sectionNumbers ?? cfg.get<boolean>('sectionNumbers', false));
+
+  const tocDepth = typeof frontMatter['tocDepth'] === 'number' && frontMatter['tocDepth'] >= 1
+    ? Math.floor(frontMatter['tocDepth'])
+    : (bookAcademic?.tocDepth ?? cfg.get<number>('tocDepth', 3));
+
+  const footnotes = typeof frontMatter['footnotes'] === 'boolean'
+    ? frontMatter['footnotes']
+    : (bookAcademic?.footnotes ?? cfg.get<boolean>('footnotes', true));
+
+  const csl = (typeof frontMatter['csl'] === 'string' && frontMatter['csl'].trim())
+    ? frontMatter['csl'].trim()
+    : (bookAcademic?.csl ?? cfg.get<string>('csl', 'apa'));
+
+  return {
+    config: { numbering, sectionNumbers, tocDepth },
+    footnotes,
+    bibliography,
+    csl,
+  };
+}
 function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): utils.DocumentExportSettings {
   const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
   const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
@@ -209,11 +274,42 @@ async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
       };
       logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
 
+      const academicResolved = resolveAcademicSettings(baseOutputUri, {}, {
+        numbering: 'chapter',
+        ...(manifest.academic ?? {}),
+      });
+      const academicIndex = new AcademicIndex(academicResolved.config);
+      const citedKeys = new Set<string>();
+      const citationManager = academicResolved.bibliography.length > 0
+        ? CitationManager.create({
+            bibFiles: academicResolved.bibliography,
+            style: academicResolved.csl,
+            baseDir: manifest.bookRoot,
+            onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+          })
+        : undefined;
+
+      const pass1Md = markdownIt({ html: true });
+      pass1Md.use(markdownItKatex, { enableBareBlocks: true, enableMathBlockInHtml: false });
+
       const assembled = assembleBook({
         manifest,
         chapterPath: mode === 'chapter' ? mdfilename : undefined,
-        renderMarkdown: (body, filePath) => {
-          const res = convertMarkdownToHtml(filePath, type, { data: {}, content: body }, ctx, homeDir);
+        academicIndex,
+        citationManager,
+        citedKeys,
+        indexChapter: (body, _filePath, chIdx) => {
+          indexMarkdownSource(pass1Md, body, academicIndex, chIdx);
+        },
+        renderMarkdown: (body, filePath, chCtx) => {
+          const res = convertMarkdownToHtml(filePath, type, { data: {}, content: body }, ctx, homeDir, {
+            config: academicResolved.config,
+            footnotes: academicResolved.footnotes,
+            index: academicIndex,
+            chapterIndex: chCtx?.chapterIndex ?? 1,
+            citationManager,
+            citedKeys,
+          });
           if (res) {
             sanitizeReport.removedElements.push(...res.report.removedElements);
             sanitizeReport.strippedAttributes.push(...res.report.strippedAttributes);
@@ -418,7 +514,8 @@ function convertMarkdownToHtml(
   type: string,
   matterParts: { data: Record<string, unknown>; content: string },
   ctx: diagnostics.ConvertContext,
-  homeDir: string
+  homeDir: string,
+  academicRuntime?: AcademicRuntimeContext
 ): { html: string; report: utils.SanitizeReport } | undefined {
   let statusbarmessage: vscode.Disposable | undefined;
 
@@ -481,6 +578,43 @@ function convertMarkdownToHtml(
         slugify: utils.Slug
       };
       md.use(markdownItNamedHeaders, tocOptions);
+
+      // Academic footnotes, cross-references, generated lists, and citations
+      const resolvedAcademic: AcademicRuntimeContext = academicRuntime ?? (() => {
+        const res = resolveAcademicSettings(vscode.Uri.file(filename), matterParts.data);
+        const manager = res.bibliography.length > 0
+          ? CitationManager.create({
+              bibFiles: res.bibliography,
+              style: res.csl,
+              baseDir: path.dirname(filename),
+              onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+            })
+          : undefined;
+        return {
+          config: res.config,
+          footnotes: res.footnotes,
+          citationManager: manager,
+          citedKeys: new Set<string>(),
+        };
+      })();
+
+      if (resolvedAcademic.footnotes) {
+        md.use(markdownItFootnotes, { mode: 'endnote' });
+      }
+      md.use(markdownItCrossref, {
+        index: resolvedAcademic.index,
+        config: resolvedAcademic.config,
+        chapterIndex: resolvedAcademic.chapterIndex ?? 1,
+        onUnresolvedRef: (id) => logger.logWarn('Unresolved cross-reference: @' + id),
+      });
+      md.use(markdownItLists, { index: resolvedAcademic.index });
+      if (resolvedAcademic.citationManager) {
+        md.use(markdownItCitations, {
+          manager: resolvedAcademic.citationManager,
+          citedKeys: resolvedAcademic.citedKeys,
+          autoAppendBibliography: !resolvedAcademic.index,
+        });
+      }
 
       // markdown-it-container
       // https://github.com/markdown-it/markdown-it-container

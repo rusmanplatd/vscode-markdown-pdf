@@ -4,6 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 import type { DocumentExportSettings, MarginConfig } from './utils';
+import type { AcademicNumberingMode } from './academic-index';
+
+export interface BookAcademicConfig {
+  footnotes?: boolean;
+  numbering?: AcademicNumberingMode;
+  sectionNumbers?: boolean;
+  tocDepth?: number;
+  bibliography?: string[];
+  csl?: string;
+}
 
 export const MANIFEST_FILENAMES = ['markdown-pdf.book.yaml', 'book.yaml'] as const;
 export const RESERVED_SECTION_TOKENS = new Set(['toc', 'lof', 'lot', 'bibliography']);
@@ -25,6 +35,7 @@ export interface BookManifest {
   lang?: string;
   output?: string;
   exportDefaults: Partial<DocumentExportSettings>;
+  academic?: BookAcademicConfig;
   sections: {
     frontmatter: string[];
     mainmatter: MainmatterEntry[];
@@ -243,6 +254,32 @@ export function loadBookManifest(manifestPath: string): BookManifest {
     ? path.resolve(bookRoot, parsed.output.trim())
     : undefined;
 
+  let academic: BookAcademicConfig | undefined;
+  if (isPlainRecord(parsed.academic)) {
+    academic = {};
+    if (typeof parsed.academic.footnotes === 'boolean') {
+      academic.footnotes = parsed.academic.footnotes;
+    }
+    if (parsed.academic.numbering === 'chapter' || parsed.academic.numbering === 'flat' || parsed.academic.numbering === 'none') {
+      academic.numbering = parsed.academic.numbering;
+    }
+    if (typeof parsed.academic.sectionNumbers === 'boolean') {
+      academic.sectionNumbers = parsed.academic.sectionNumbers;
+    }
+    if (typeof parsed.academic.tocDepth === 'number' && parsed.academic.tocDepth >= 1) {
+      academic.tocDepth = Math.floor(parsed.academic.tocDepth);
+    }
+    if (typeof parsed.academic.bibliography === 'string' && parsed.academic.bibliography.trim()) {
+      academic.bibliography = [resolveBookAssetPath(parsed.academic.bibliography.trim(), bookRoot)];
+    } else if (Array.isArray(parsed.academic.bibliography) && parsed.academic.bibliography.every((b) => typeof b === 'string')) {
+      academic.bibliography = parsed.academic.bibliography.map((b) => resolveBookAssetPath(b.trim(), bookRoot));
+    }
+    if (typeof parsed.academic.csl === 'string' && parsed.academic.csl.trim()) {
+      const cslVal = parsed.academic.csl.trim();
+      academic.csl = cslVal.toLowerCase().endsWith('.csl') ? resolveBookAssetPath(cslVal, bookRoot) : cslVal;
+    }
+  }
+
   return {
     manifestPath: resolvedManifestPath,
     bookRoot,
@@ -253,6 +290,7 @@ export function loadBookManifest(manifestPath: string): BookManifest {
     lang: typeof parsed.lang === 'string' ? parsed.lang.trim() : undefined,
     output,
     exportDefaults: extractExportDefaults(parsed, bookRoot),
+    academic,
     sections: {
       frontmatter,
       mainmatter,

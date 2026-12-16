@@ -272,4 +272,77 @@ suite('Book Project Assembly Tests', () => {
       fs.rmSync(bookDir, { recursive: true, force: true });
     }
   });
+
+  test('should export academic thesis book with footnotes, citations, crossrefs, and lists', async function () {
+    this.timeout(60000);
+
+    const bookDir = path.resolve(FIXTURES_DIR, '_tmp-thesis-test');
+    const chaptersDir = path.join(bookDir, 'chapters');
+    const ch1Path = path.join(chaptersDir, '01-intro.md');
+    const ch2Path = path.join(chaptersDir, '02-results.md');
+    const bibPath = path.join(bookDir, 'refs.bib');
+    const manifestPath = path.join(bookDir, 'book.yaml');
+    const outHtml = path.join(bookDir, 'thesis.html');
+
+    fs.mkdirSync(chaptersDir, { recursive: true });
+    fs.writeFileSync(
+      bibPath,
+      '@article{smith2020,\n  author = {Jane Smith},\n  title = {Thesis Tools},\n  journal = {J. Tools},\n  year = {2020}\n}\n',
+    );
+    fs.writeFileSync(
+      ch1Path,
+      '# Introduction {#sec:intro}\n\nPrior work [@smith2020] and note[^1]. See @fig:res and @eq:einstein.\n\n[^1]: Footnote text.\n',
+    );
+    fs.writeFileSync(
+      ch2Path,
+      '# Results\n\n![Accuracy](acc.png){#fig:res}\n\n: Metrics {#tbl:met}\n\n| M | V |\n|---|---|\n| A | 1 |\n\n$$\nE = mc^2 \\label{eq:einstein}\n$$\n',
+    );
+    fs.writeFileSync(
+      manifestPath,
+      [
+        'title: "Academic Thesis"',
+        'output: "thesis.pdf"',
+        'academic:',
+        '  numbering: chapter',
+        '  sectionNumbers: true',
+        '  tocDepth: 2',
+        '  bibliography: refs.bib',
+        '  csl: apa',
+        'sections:',
+        '  frontmatter:',
+        '    - toc',
+        '    - lof',
+        '    - lot',
+        '  mainmatter:',
+        '    - chapters/01-intro.md',
+        '    - chapters/02-results.md',
+        '  backmatter:',
+        '    - bibliography',
+      ].join('\n'),
+    );
+
+    const config = vscode.workspace.getConfiguration('markdown-pdf');
+    const prevType = config.get('type');
+    try {
+      await config.update('type', ['html'], vscode.ConfigurationTarget.Global);
+      const doc = await vscode.workspace.openTextDocument(ch1Path);
+      await vscode.window.showTextDocument(doc);
+
+      await vscode.commands.executeCommand('extension.markdown-pdf.exportBook');
+      await waitForFile(outHtml);
+      const html = fs.readFileSync(outHtml, 'utf-8');
+
+      assert.ok(html.includes('<nav class="toc">'), 'Should include generated TOC');
+      assert.ok(html.includes('<nav class="lof">'), 'Should include generated LOF');
+      assert.ok(html.includes('<nav class="lot">'), 'Should include generated LOT');
+      assert.ok(html.includes('Figure 2.1'), 'Should resolve forward cross-chapter figure ref');
+      assert.ok(html.includes('Equation (2.1)'), 'Should resolve forward cross-chapter equation ref');
+      assert.ok(html.includes('<section class="footnotes">'), 'Should render footnotes');
+      assert.ok(html.includes('<section class="bibliography">'), 'Should render bibliography');
+      assert.ok(html.includes('Thesis Tools'), 'Should include cited BibTeX entry');
+    } finally {
+      await config.update('type', prevType, vscode.ConfigurationTarget.Global);
+      fs.rmSync(bookDir, { recursive: true, force: true });
+    }
+  });
 });
