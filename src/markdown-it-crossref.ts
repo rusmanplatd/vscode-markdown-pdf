@@ -1,8 +1,7 @@
 // Pass-2 markdown-it plugin: resolves @fig:, @tbl:, @eq:, and @sec: cross-references,
 // assigns heading IDs/numbers, and renders <figure>/<figcaption>, table <caption>,
 // and numbered <div class="equation"> blocks from an AcademicIndex.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 import {
   AcademicConfig,
   AcademicIndex,

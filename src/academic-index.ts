@@ -1,8 +1,7 @@
 // Pass-1 academic indexer: scans markdown-it tokens (or raw markdown across
 // chapters) to assign deterministic heading IDs and compute section, figure,
 // table, and equation numbers before Pass-2 cross-reference & list rendering.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 import { githubSlugify } from './markdown-it-named-headers';
 
 export type AcademicNumberingMode = 'chapter' | 'flat' | 'none';

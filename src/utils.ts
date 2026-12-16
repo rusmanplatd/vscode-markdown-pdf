@@ -4,7 +4,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import type { HLJSApi } from 'highlight.js';
 import plantumlEncoder from 'plantuml-encoder';
 import { githubSlugify } from './markdown-it-named-headers';
@@ -91,7 +91,7 @@ export function readFile(filename: string, encode?: BufferEncoding | null): stri
     }
   }
   try {
-    return fs.readFileSync(filename, encode);
+    return encode ? fs.readFileSync(filename, encode) : fs.readFileSync(filename);
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') {

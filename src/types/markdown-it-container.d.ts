@@ -1,6 +1,5 @@
 declare module 'markdown-it-container' {
-  import MarkdownIt from 'markdown-it';
-  import Token from 'markdown-it/lib/token.mjs';
+  import type { MarkdownIt, Token } from 'markdown-it';
 
   interface ContainerOptions {
     validate?: (name: string) => boolean | number;

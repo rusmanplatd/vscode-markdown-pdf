@@ -1,7 +1,7 @@
 // markdown-it plugin: expands :[alt](path/to/file.md) include directives
 // before rendering, while preserving content inside fenced and inline code
 // regions.
-import type MarkdownIt from 'markdown-it';
+import type { MarkdownIt } from 'markdown-it';
 import fs from 'fs';
 import path from 'path';
 import { parseFrontMatter } from './utils';

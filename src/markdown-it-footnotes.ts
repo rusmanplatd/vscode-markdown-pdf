@@ -1,7 +1,6 @@
 // markdown-it plugin for reference footnotes ([^id] / [^id]: ...) and
 // inline footnotes (^[...]), supporting both 'endnote' and 'paged' output modes.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { Env, MarkdownIt, Token } from 'markdown-it';
 
 export type FootnoteMode = 'endnote' | 'paged';
 
@@ -22,7 +21,7 @@ interface FootnoteEnv {
   };
 }
 
-function renderFootnoteTokens(md: MarkdownIt, tokens: Token[], env: unknown): string {
+function renderFootnoteTokens(md: MarkdownIt, tokens: Token[], env?: Env): string {
   return md.renderer.render(tokens, md.options, env);
 }
 
@@ -238,7 +237,7 @@ export function markdownItFootnotes(md: MarkdownIt, options?: FootnotesOptions):
   };
 
   md.renderer.rules.footnote_block = (tokens, idx, _opts, env) => {
-    const list = tokens[idx].meta.list as Array<{ label: string; id: number; tokens: Token[] }>;
+    const list = (tokens[idx].meta as { list?: Array<{ label: string; id: number; tokens: Token[] }> } | null)?.list;
     if (!list || list.length === 0) {
       return '';
     }

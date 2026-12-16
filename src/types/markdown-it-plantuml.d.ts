@@ -1,5 +1,5 @@
 declare module 'markdown-it-plantuml' {
-  import MarkdownIt from 'markdown-it';
+  import type { MarkdownIt } from 'markdown-it';
 
   interface PlantumlOptions {
     openMarker?: string;
@@ -7,6 +7,6 @@ declare module 'markdown-it-plantuml' {
     server?: string;
   }
 
-  const markdownItPlantuml: MarkdownIt.PluginWithOptions<PlantumlOptions>;
+  const markdownItPlantuml: (md: MarkdownIt, options?: PlantumlOptions) => void;
   export default markdownItPlantuml;
 }

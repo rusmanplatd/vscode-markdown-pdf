@@ -1,7 +1,7 @@
 // Installs html_block / html_inline renderer rules that sanitize raw HTML via
 // utils.sanitizeRawHtml, accumulating a removal/strip report. Kept free of any
 // 'vscode' import so it stays unit-testable with markdown-it under tsx.
-import type MarkdownIt from 'markdown-it';
+import type { MarkdownIt } from 'markdown-it';
 import { sanitizeRawHtml, SanitizeMode, SanitizeReport } from './utils';
 
 export function installSanitizeRules(
