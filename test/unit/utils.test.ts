@@ -2243,5 +2243,24 @@ describe('utils', function () {
 
       assert.deepStrictEqual(resolved, { ...baseSettings, author: '' });
     });
+
+    it('should layer VS Code settings < bookConfig < frontMatter', function () {
+      const resolved = utils.resolveDocumentConfig(
+        baseSettings,
+        { margin: { left: '2cm' } },
+        {
+          title: 'Book Title',
+          format: 'Letter',
+          margin: { top: '2.5cm', right: '1cm', bottom: '1cm', left: '3.5cm' },
+          styles: ['/book/thesis.css'],
+        },
+      );
+
+      assert.strictEqual(resolved.title, 'Book Title');
+      assert.strictEqual(resolved.format, 'Letter');
+      assert.strictEqual(resolved.margin.top, '2.5cm');
+      assert.strictEqual(resolved.margin.left, '2cm');
+      assert.deepStrictEqual(resolved.styles, ['/book/thesis.css']);
+    });
   });
 });

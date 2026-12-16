@@ -219,3 +219,57 @@ suite('Error Handling Tests', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 2000));
   });
 });
+
+suite('Book Project Assembly Tests', () => {
+  test('should export full book from nested chapter and single chapter draft', async function () {
+    this.timeout(60000);
+
+    const bookDir = path.resolve(FIXTURES_DIR, '_tmp-book-test');
+    const chaptersDir = path.join(bookDir, 'chapters');
+    const ch1Path = path.join(chaptersDir, '01-intro.md');
+    const ch2Path = path.join(chaptersDir, '02-methods.md');
+    const manifestPath = path.join(bookDir, 'book.yaml');
+    const bookOutHtml = path.join(bookDir, 'compiled-book.html');
+    const ch2DraftHtml = path.join(chaptersDir, '02-methods.html');
+
+    fs.mkdirSync(chaptersDir, { recursive: true });
+    fs.writeFileSync(ch1Path, '---\ntitle: Ignored\n---\n# Intro\n\nChapter one body.\n');
+    fs.writeFileSync(ch2Path, '# Methods\n\nChapter two body.\n');
+    fs.writeFileSync(
+      manifestPath,
+      [
+        'title: "Integration Test Book"',
+        'author: "Test Author"',
+        'output: "compiled-book.pdf"',
+        'sections:',
+        '  mainmatter:',
+        '    - chapters/01-intro.md',
+        '    - chapters/02-methods.md',
+      ].join('\n'),
+    );
+
+    const config = vscode.workspace.getConfiguration('markdown-pdf');
+    const prevType = config.get('type');
+    try {
+      await config.update('type', ['html'], vscode.ConfigurationTarget.Global);
+      const doc = await vscode.workspace.openTextDocument(ch2Path);
+      await vscode.window.showTextDocument(doc);
+
+      await vscode.commands.executeCommand('extension.markdown-pdf.exportBook');
+      await waitForFile(bookOutHtml);
+      const bookHtml = fs.readFileSync(bookOutHtml, 'utf-8');
+      assert.ok(bookHtml.includes('<title>Integration Test Book</title>'), 'Book HTML should use book.yaml title');
+      assert.ok(bookHtml.includes('data-chapter-index="1"'), 'Book HTML should contain chapter 1');
+      assert.ok(bookHtml.includes('data-chapter-index="2"'), 'Book HTML should contain chapter 2');
+
+      await vscode.commands.executeCommand('extension.markdown-pdf.exportChapter');
+      await waitForFile(ch2DraftHtml);
+      const draftHtml = fs.readFileSync(ch2DraftHtml, 'utf-8');
+      assert.ok(draftHtml.includes('data-chapter-index="2"'), 'Chapter draft should preserve chapter index 2');
+      assert.ok(!draftHtml.includes('data-chapter-index="1"'), 'Chapter draft should omit chapter 1');
+    } finally {
+      await config.update('type', prevType, vscode.ConfigurationTarget.Global);
+      fs.rmSync(bookDir, { recursive: true, force: true });
+    }
+  });
+});

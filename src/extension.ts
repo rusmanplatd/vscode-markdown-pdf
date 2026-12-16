@@ -21,6 +21,8 @@ import { mathFencePlugin } from './markdown-it-math-fence';
 import { mathBracketsPlugin } from './markdown-it-math-brackets';
 import { renderMath } from './math-renderer';
 import { markdownItInclude } from './markdown-it-include';
+import { discoverBookManifest, loadBookManifest } from './book-manifest';
+import { assembleBook } from './book-assembler';
 import puppeteer from 'puppeteer-core';
 
 const EXTENSION_ROOT = path.join(__dirname, '..');
@@ -101,6 +103,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('extension.markdown-pdf.jpeg', async function () { await markdownPdf('jpeg'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.all', async function () { await markdownPdf('all'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.diagnostics', outputDiagnostics),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportBook', async function () { await exportBookProject('book'); }),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportChapter', async function () { await exportBookProject('chapter'); }),
   ];
   commands.forEach(function (command) {
     context.subscriptions.push(command);
@@ -116,6 +120,147 @@ export function activate(context: vscode.ExtensionContext): void {
 // this method is called when your extension is deactivated
 /** Deactivates the extension. Currently a no-op; kept for VS Code API compatibility. */
 export function deactivate(): void {
+}
+
+function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): utils.DocumentExportSettings {
+  const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
+  const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
+  return {
+    title: fallbackTitle,
+    format: docConfig['format'] || 'A4',
+    width: docConfig['width'] || '',
+    height: docConfig['height'] || '',
+    orientation: docConfig['orientation'] || '',
+    margin: {
+      top: docConfig['margin']['top'] || '',
+      right: docConfig['margin']['right'] || '',
+      bottom: docConfig['margin']['bottom'] || '',
+      left: docConfig['margin']['left'] || '',
+    },
+    displayHeaderFooter: docConfig['displayHeaderFooter'],
+    headerTemplate: docConfig['headerTemplate'] || '',
+    footerTemplate: docConfig['footerTemplate'] || '',
+    styles: Array.isArray(rootConfig['styles']) ? rootConfig['styles'] : [],
+    outline: typeof rootConfig['outline'] === 'boolean' ? rootConfig['outline'] : true,
+  };
+}
+
+async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
+  try {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      logger.logWarn('Book export aborted: no active editor.');
+      vscode.window.showWarningMessage('No active Editor!');
+      return;
+    }
+    if (editor.document.languageId !== 'markdown') {
+      logger.logWarn('Book export aborted: active document is not markdown.');
+      vscode.window.showWarningMessage('It is not a markdown mode!');
+      return;
+    }
+
+    const uri = editor.document.uri;
+    const mdfilename = uri.fsPath;
+    if (!utils.isExistsPath(mdfilename)) {
+      vscode.window.showWarningMessage('Please save the file to a local folder before exporting.');
+      return;
+    }
+
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    const manifestPath = discoverBookManifest(mdfilename, workspaceFolder ? workspaceFolder.uri.fsPath : undefined);
+    if (!manifestPath) {
+      vscode.window.showWarningMessage('No book.yaml or markdown-pdf.book.yaml found in workspace.');
+      return;
+    }
+
+    const manifest = loadBookManifest(manifestPath);
+    const types = utils.resolveExportTypes('settings', vscode.workspace.getConfiguration('markdown-pdf')['type']);
+    if (!types || types.length === 0) {
+      reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'exportBookProject()' });
+      return;
+    }
+
+    const typesFormat = ['html', 'pdf', 'png', 'jpeg'];
+    const sanitizeMode = (vscode.workspace.getConfiguration('markdown-pdf')['sanitize'] || 'gfm') as utils.SanitizeMode;
+    const env = collectEnvironment();
+    const homeDir = os.homedir();
+    let sanitizeReport: utils.SanitizeReport = { removedElements: [], strippedAttributes: [] };
+
+    const baseOutputPath = mode === 'book'
+      ? (manifest.output || path.join(manifest.bookRoot, path.basename(manifest.bookRoot) + '.pdf'))
+      : mdfilename;
+    const baseOutputExt = path.extname(baseOutputPath) || '.pdf';
+    const baseOutputUri = vscode.Uri.file(baseOutputPath);
+
+    for (const type of types) {
+      if (typesFormat.indexOf(type) < 0) {
+        reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'exportBookProject()' });
+        return;
+      }
+
+      const outFilename = baseOutputPath.slice(0, baseOutputPath.length - baseOutputExt.length) + '.' + type;
+      const ctx: diagnostics.ConvertContext = {
+        sourceFile: mode === 'book' ? manifest.manifestPath : mdfilename,
+        outputType: type,
+        executablePath: vscode.workspace.getConfiguration('markdown-pdf')['executablePath'] || '',
+        autoDownload: getAutoDownload(),
+        outputDirectory: vscode.workspace.getConfiguration('markdown-pdf')['outputDirectory'] || '',
+        sanitize: sanitizeMode,
+      };
+      logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
+
+      const assembled = assembleBook({
+        manifest,
+        chapterPath: mode === 'chapter' ? mdfilename : undefined,
+        renderMarkdown: (body, filePath) => {
+          const res = convertMarkdownToHtml(filePath, type, { data: {}, content: body }, ctx, homeDir);
+          if (res) {
+            sanitizeReport.removedElements.push(...res.report.removedElements);
+            sanitizeReport.strippedAttributes.push(...res.report.strippedAttributes);
+            return res.html;
+          }
+          return '';
+        },
+      });
+
+      let bodyHtml = assembled.html;
+      let frontMatter: Record<string, unknown> = assembled.activeChapterFrontMatter;
+
+      if (mode === 'chapter' && !assembled.chapterFound) {
+        vscode.window.showWarningMessage(
+          `Current file '${path.basename(mdfilename)}' is not listed in ${path.basename(manifest.manifestPath)}; exporting standalone with book defaults.`
+        );
+        const parsed = utils.parseFrontMatter(editor.document.getText());
+        frontMatter = parsed.data;
+        const converted = convertMarkdownToHtml(mdfilename, type, parsed, ctx, homeDir);
+        if (!converted) {
+          continue;
+        }
+        sanitizeReport = converted.report;
+        bodyHtml = converted.html;
+      }
+
+      const baseSettings = readWorkspaceExportSettings(
+        baseOutputUri,
+        path.basename(baseOutputPath),
+      );
+      const resolvedConfig = utils.resolveDocumentConfig(
+        baseSettings,
+        mode === 'book' ? {} : frontMatter,
+        manifest.exportDefaults,
+      );
+
+      const html = makeHtml(bodyHtml, baseOutputUri, resolvedConfig, ctx, homeDir);
+      if (html === undefined) {
+        continue;
+      }
+      await exportPdf(html, outFilename, type, baseOutputUri, ctx, homeDir, resolvedConfig);
+    }
+
+    notifySanitize(sanitizeReport, sanitizeMode, false);
+  } catch (error) {
+    reportError({ operation: EXPORT_FAILED_MSG, where: 'exportBookProject()', error });
+  }
 }
 
 async function markdownPdf(option_type: string, isOnSave = false): Promise<void> {
@@ -170,26 +315,10 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
       const homeDir = os.homedir();
       const text = editor.document.getText();
       const matterParts = utils.parseFrontMatter(text);
-      const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
-      const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
-      const resolvedConfig = utils.resolveDocumentConfig({
-        title: path.basename(mdfilename),
-        format: docConfig['format'] || 'A4',
-        width: docConfig['width'] || '',
-        height: docConfig['height'] || '',
-        orientation: docConfig['orientation'] || '',
-        margin: {
-          top: docConfig['margin']['top'] || '',
-          right: docConfig['margin']['right'] || '',
-          bottom: docConfig['margin']['bottom'] || '',
-          left: docConfig['margin']['left'] || '',
-        },
-        displayHeaderFooter: docConfig['displayHeaderFooter'],
-        headerTemplate: docConfig['headerTemplate'] || '',
-        footerTemplate: docConfig['footerTemplate'] || '',
-        styles: Array.isArray(rootConfig['styles']) ? rootConfig['styles'] : [],
-        outline: typeof rootConfig['outline'] === 'boolean' ? rootConfig['outline'] : true,
-      }, matterParts.data);
+      const resolvedConfig = utils.resolveDocumentConfig(
+        readWorkspaceExportSettings(uri, path.basename(mdfilename)),
+        matterParts.data,
+      );
 
       for (let i = 0; i < types.length; i++) {
         const type = types[i];
@@ -219,7 +348,7 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
             // makeHtml already logged the failure and showed an error toast. Skip this type.
             continue;
           }
-          await exportPdf(html, filename, type, uri, resolvedConfig, ctx, homeDir);
+          await exportPdf(html, filename, type, uri, ctx, homeDir, resolvedConfig);
         } else {
           reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'markdownPdf()', context: 'type guard #2 (unexpected type "' + type + '")' });
           return;
@@ -493,12 +622,11 @@ function makeHtml(
  * export a html to a html file
  */
 function exportHtml(data: string, filename: string): void {
-  fs.writeFile(filename, data, 'utf-8', function (error) {
-    if (error) {
-      reportError({ operation: 'Failed to write the HTML file.', where: 'exportHtml()', error, classify: true });
-      return;
-    }
-  });
+  try {
+    fs.writeFileSync(filename, data, 'utf-8');
+  } catch (error) {
+    reportError({ operation: 'Failed to write the HTML file.', where: 'exportHtml()', error, classify: true });
+  }
 }
 
 /*
@@ -509,9 +637,9 @@ function exportPdf(
   filename: string,
   type: string,
   uri: vscode.Uri,
-  resolvedConfig: utils.ResolvedDocumentConfig,
   ctx: diagnostics.ConvertContext,
-  homeDir: string
+  homeDir: string,
+  resolvedConfig: utils.ResolvedDocumentConfig
 ): Thenable<void> {
   if (data === undefined) {
     // The HTML pipeline failed upstream (already logged + toasted). Callers skip on
