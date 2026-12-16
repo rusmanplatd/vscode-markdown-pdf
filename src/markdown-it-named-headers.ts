@@ -1,7 +1,6 @@
 // markdown-it plugin: assigns GitHub-compatible slug IDs to headings so
 // in-document links and tables of contents resolve consistently.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 
 interface NamedHeadersOptions {
   slugify?: (text: string) => string;

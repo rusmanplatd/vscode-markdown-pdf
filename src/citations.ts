@@ -2,8 +2,7 @@
 // backed by @citation-js/core, @citation-js/plugin-bibtex, and @citation-js/plugin-csl.
 import fs from 'fs';
 import path from 'path';
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 
 export interface CitationItemInput {
   id: string;

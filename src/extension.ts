@@ -569,13 +569,13 @@ function convertMarkdownToHtml(
         breaks: breaks,
         hljs: hljs,
         escapeHtml: markdownIt().utils.escapeHtml,
-      }) as markdownIt.Options);
+      }) as markdownIt.MarkdownItOptions);
 
       // convert the img src of the markdown
       const defaultRender = md.renderer.rules.image;
       md.renderer.rules.image = function (tokens, idx, options, env, self) {
         const token = tokens[idx];
-        const href = token.attrs![token.attrIndex('src')][1];
+        const href = String(token.attrs![token.attrIndex('src')][1]);
         const transformedHref = utils.transformImageHref(href, type, filename);
         token.attrs![token.attrIndex('src')][1] = transformedHref;
         return defaultRender!(tokens, idx, options, env, self);

@@ -1,10 +1,10 @@
 declare module 'markdown-it-emoji' {
-  import MarkdownIt from 'markdown-it';
+  import type { MarkdownIt } from 'markdown-it';
 
   interface EmojiOptions {
     defs?: Record<string, string>;
   }
 
-  const full: MarkdownIt.PluginWithOptions<EmojiOptions>;
+  const full: (md: MarkdownIt, options?: EmojiOptions) => void;
   export { full };
 }

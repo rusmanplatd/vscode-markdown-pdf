@@ -1,7 +1,6 @@
 // markdown-it plugin and HTML helper for generating [[TOC]], [[LOF]], and [[LOT]]
 // navigation lists from an AcademicIndex.
-import type MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { MarkdownIt, Token } from 'markdown-it';
 import { AcademicIndex, inlineTokenText } from './academic-index';
 
 export interface ListsOptions {
