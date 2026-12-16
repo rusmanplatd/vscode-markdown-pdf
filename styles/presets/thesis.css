@@ -1,0 +1,55 @@
+/* Academic Thesis Typography Preset */
+
+body {
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-size: 11pt;
+  line-height: 1.55;
+  color: #1a1a1a;
+  text-align: justify;
+  padding: 0;
+}
+
+h1, h2, h3, h4 {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #111;
+  text-align: left;
+}
+
+h1 {
+  font-size: 20pt;
+  margin-top: 0;
+  margin-bottom: 1em;
+  border-bottom: 1pt solid #ccc;
+  padding-bottom: 0.3em;
+}
+
+figure {
+  margin: 1.2em auto;
+  text-align: center;
+}
+
+figcaption {
+  font-size: 9.5pt;
+  color: #444;
+  margin-top: 0.4em;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 10pt;
+}
+
+caption {
+  font-size: 9.5pt;
+  font-weight: 600;
+  margin-bottom: 0.4em;
+  text-align: left;
+}
+
+.bibliography .csl-entry {
+  margin-bottom: 0.6em;
+  padding-left: 2em;
+  text-indent: -2em;
+}

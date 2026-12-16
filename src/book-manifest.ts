@@ -178,15 +178,27 @@ function extractExportDefaults(data: Record<string, unknown>, bookRoot: string):
   if (source.orientation === 'portrait' || source.orientation === 'landscape') {
     defaults.orientation = source.orientation;
   }
-  if (isPlainRecord(source.margin)) {
+  const marginSource = isPlainRecord(source.margin) ? source.margin : (isPlainRecord(source.margins) ? source.margins : undefined);
+  if (marginSource) {
     const m: Partial<MarginConfig> = {};
-    if (typeof source.margin.top === 'string') { m.top = source.margin.top; }
-    if (typeof source.margin.right === 'string') { m.right = source.margin.right; }
-    if (typeof source.margin.bottom === 'string') { m.bottom = source.margin.bottom; }
-    if (typeof source.margin.left === 'string') { m.left = source.margin.left; }
+    if (typeof marginSource.top === 'string') { m.top = marginSource.top; }
+    if (typeof marginSource.right === 'string') { m.right = marginSource.right; }
+    if (typeof marginSource.bottom === 'string') { m.bottom = marginSource.bottom; }
+    if (typeof marginSource.left === 'string') { m.left = marginSource.left; }
+    if (typeof marginSource.inner === 'string') { m.inner = marginSource.inner; }
+    if (typeof marginSource.outer === 'string') { m.outer = marginSource.outer; }
     if (Object.keys(m).length > 0) {
       defaults.margin = m as MarginConfig;
     }
+  }
+  if (source.engine === 'standard' || source.engine === 'paged') {
+    defaults.layoutEngine = source.engine;
+  }
+  if (source.preset === 'none' || source.preset === 'thesis' || source.preset === 'book' || source.preset === 'novel') {
+    defaults.layoutPreset = source.preset;
+  }
+  if (typeof source.duplex === 'boolean') {
+    defaults.duplex = source.duplex;
   }
   if (typeof source.displayHeaderFooter === 'boolean') {
     defaults.displayHeaderFooter = source.displayHeaderFooter;

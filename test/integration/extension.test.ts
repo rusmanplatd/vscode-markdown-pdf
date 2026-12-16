@@ -345,4 +345,52 @@ suite('Book Project Assembly Tests', () => {
       fs.rmSync(bookDir, { recursive: true, force: true });
     }
   });
+
+  test('should export paged thesis PDF with Paged.js and thesis preset', async function () {
+    this.timeout(90000);
+
+    const bookDir = path.resolve(FIXTURES_DIR, '_tmp-paged-test');
+    const ch1Path = path.join(bookDir, 'ch1.md');
+    const manifestPath = path.join(bookDir, 'book.yaml');
+    const outPdf = path.join(bookDir, 'paged-thesis.pdf');
+
+    fs.mkdirSync(bookDir, { recursive: true });
+    fs.writeFileSync(
+      ch1Path,
+      '# Chapter One\n\nBody text with footnote[^1].\n\n[^1]: Bottom-of-page note.\n',
+    );
+    fs.writeFileSync(
+      manifestPath,
+      [
+        'title: "Paged Thesis"',
+        'output: "paged-thesis.pdf"',
+        'layout:',
+        '  engine: paged',
+        '  preset: thesis',
+        '  duplex: true',
+        'sections:',
+        '  frontmatter:',
+        '    - toc',
+        '  mainmatter:',
+        '    - ch1.md',
+      ].join('\n'),
+    );
+
+    const config = vscode.workspace.getConfiguration('markdown-pdf');
+    const prevType = config.get('type');
+    try {
+      await config.update('type', ['pdf'], vscode.ConfigurationTarget.Global);
+      const doc = await vscode.workspace.openTextDocument(ch1Path);
+      await vscode.window.showTextDocument(doc);
+
+      await vscode.commands.executeCommand('extension.markdown-pdf.exportBook');
+      await waitForFile(outPdf, 60000);
+      const pdfBytes = fs.readFileSync(outPdf);
+      assert.ok(pdfBytes.length > 1000, 'Generated paged PDF should be non-empty');
+      assert.strictEqual(pdfBytes.subarray(0, 4).toString('ascii'), '%PDF', 'Output must be a valid PDF');
+    } finally {
+      await config.update('type', prevType, vscode.ConfigurationTarget.Global);
+      fs.rmSync(bookDir, { recursive: true, force: true });
+    }
+  });
 });

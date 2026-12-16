@@ -130,6 +130,7 @@ export function deactivate(): void {
 interface AcademicRuntimeContext {
   config: AcademicConfig;
   footnotes: boolean;
+  footnoteMode?: 'endnote' | 'paged';
   index?: AcademicIndex;
   chapterIndex?: number;
   citationManager?: CitationManager;
@@ -190,6 +191,9 @@ function resolveAcademicSettings(
 function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): utils.DocumentExportSettings {
   const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
   const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
+  const layoutConfig = vscode.workspace.getConfiguration('markdown-pdf.layout', uri);
+  const engine = layoutConfig.get<string>('engine', 'standard');
+  const preset = layoutConfig.get<string>('preset', 'none');
   return {
     title: fallbackTitle,
     format: docConfig['format'] || 'A4',
@@ -207,6 +211,9 @@ function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): ut
     footerTemplate: docConfig['footerTemplate'] || '',
     styles: Array.isArray(rootConfig['styles']) ? rootConfig['styles'] : [],
     outline: typeof rootConfig['outline'] === 'boolean' ? rootConfig['outline'] : true,
+    layoutEngine: engine === 'paged' ? 'paged' : 'standard',
+    layoutPreset: (preset === 'thesis' || preset === 'book' || preset === 'novel') ? preset : 'none',
+    duplex: layoutConfig.get<boolean>('duplex', false),
   };
 }
 
@@ -292,6 +299,10 @@ async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
       const pass1Md = markdownIt({ html: true });
       pass1Md.use(markdownItKatex, { enableBareBlocks: true, enableMathBlockInHtml: false });
 
+      const bookBaseSettings = readWorkspaceExportSettings(baseOutputUri, path.basename(baseOutputPath));
+      const bookResolvedPreview = utils.resolveDocumentConfig(bookBaseSettings, {}, manifest.exportDefaults);
+      const bookFootnoteMode: 'endnote' | 'paged' = bookResolvedPreview.layoutEngine === 'paged' ? 'paged' : 'endnote';
+
       const assembled = assembleBook({
         manifest,
         chapterPath: mode === 'chapter' ? mdfilename : undefined,
@@ -305,6 +316,7 @@ async function exportBookProject(mode: 'book' | 'chapter'): Promise<void> {
           const res = convertMarkdownToHtml(filePath, type, { data: {}, content: body }, ctx, homeDir, {
             config: academicResolved.config,
             footnotes: academicResolved.footnotes,
+            footnoteMode: bookFootnoteMode,
             index: academicIndex,
             chapterIndex: chCtx?.chapterIndex ?? 1,
             citationManager,
@@ -429,7 +441,21 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
             sanitize: sanitizeMode,
           };
           logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
-          const converted = convertMarkdownToHtml(mdfilename, type, matterParts, ctx, homeDir);
+          const singleAcademic = resolveAcademicSettings(uri, matterParts.data);
+          const converted = convertMarkdownToHtml(mdfilename, type, matterParts, ctx, homeDir, {
+            config: singleAcademic.config,
+            footnotes: singleAcademic.footnotes,
+            footnoteMode: resolvedConfig.layoutEngine === 'paged' ? 'paged' : 'endnote',
+            citationManager: singleAcademic.bibliography.length > 0
+              ? CitationManager.create({
+                  bibFiles: singleAcademic.bibliography,
+                  style: singleAcademic.csl,
+                  baseDir: path.dirname(mdfilename),
+                  onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+                })
+              : undefined,
+            citedKeys: new Set<string>(),
+          });
           if (!converted) {
             // convertMarkdownToHtml already logged the failure and showed an error toast.
             // Skip this type instead of exporting a file with garbage content: makeHtml()
@@ -599,7 +625,7 @@ function convertMarkdownToHtml(
       })();
 
       if (resolvedAcademic.footnotes) {
-        md.use(markdownItFootnotes, { mode: 'endnote' });
+        md.use(markdownItFootnotes, { mode: resolvedAcademic.footnoteMode ?? 'endnote' });
       }
       md.use(markdownItCrossref, {
         index: resolvedAcademic.index,
@@ -737,6 +763,10 @@ function makeHtml(
     const filename = path.join(EXTENSION_ROOT, 'template', 'template.html');
     const template = utils.readFile(filename);
 
+    const pagedPolyfillUrl = resolvedConfig.layoutEngine === 'paged'
+      ? vscode.Uri.file(path.join(EXTENSION_ROOT, 'node_modules', 'pagedjs', 'dist', 'paged.polyfill.js')).toString()
+      : undefined;
+
     // read mermaid javascripts
     // compile template
     const view = utils.buildHtmlViewData({
@@ -744,7 +774,8 @@ function makeHtml(
       title: resolvedConfig.title,
       author: resolvedConfig.author,
       style: style,
-      mermaidServer: vscode.workspace.getConfiguration('markdown-pdf')['mermaidServer'] || ''
+      mermaidServer: vscode.workspace.getConfiguration('markdown-pdf')['mermaidServer'] || '',
+      pagedPolyfillUrl,
     });
     return utils.renderTemplate(template as string, view);
   } catch (error) {
@@ -867,6 +898,25 @@ function exportPdf(
         });
         await page.setDefaultTimeout(0);
         await page.goto(vscode.Uri.file(tmpfilename).toString(), { waitUntil: 'networkidle0' });
+
+        if (resolvedConfig.layoutEngine === 'paged' && type == 'pdf') {
+          await page.evaluate(async () => {
+            if (document.fonts && document.fonts.ready) {
+              await document.fonts.ready;
+            }
+            const win = window as unknown as {
+              mermaid?: { run?: () => Promise<void> };
+              PagedPolyfill?: { preview: () => Promise<unknown> };
+            };
+            if (document.querySelector('.mermaid') && win.mermaid && typeof win.mermaid.run === 'function') {
+              await win.mermaid.run();
+            }
+            if (win.PagedPolyfill && typeof win.PagedPolyfill.preview === 'function') {
+              await win.PagedPolyfill.preview();
+            }
+          });
+        }
+
         // generate pdf
         // https://github.com/GoogleChrome/puppeteer/blob/master/docs/api.md#pagepdfoptions
         if (type == 'pdf') {
@@ -884,6 +934,7 @@ function exportPdf(
             pageRanges: vscode.workspace.getConfiguration('markdown-pdf', uri)['pageRanges'] || '',
             margin: resolvedConfig.margin,
             outline: resolvedConfig.outline,
+            preferCSSPageSize: resolvedConfig.layoutEngine === 'paged',
           };
           const pdfOptions = utils.buildPdfOptions(pdfConfig);
           await page.pdf(pdfOptions);
@@ -999,6 +1050,9 @@ function readStyles(
       markdownStyles: markdownStyles,
       markdownPdfStyles: markdownPdfStyles,
       baseDir: EXTENSION_ROOT,
+      layoutEngine: resolvedConfig.layoutEngine,
+      layoutPreset: resolvedConfig.layoutPreset,
+      pagedPageCss: resolvedConfig.layoutEngine === 'paged' ? utils.buildPagedPageCss(resolvedConfig) : undefined,
       onMissingHighlightStyle: function (requestedStyle: string, resolvedStyle: string) {
         vscode.window.showWarningMessage(
           'The configured markdown-pdf.highlightStyle "' + requestedStyle +
