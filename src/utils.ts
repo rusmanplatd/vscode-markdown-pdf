@@ -364,6 +364,7 @@ interface PdfConfig {
   printBackground: boolean;
   pageRanges: string;
   margin: { top: string; right: string; bottom: string; left: string };
+  outline?: boolean;
 }
 
 /** Builds the options object passed to Puppeteer's page.pdf() call. */
@@ -386,6 +387,7 @@ export function buildPdfOptions(config: PdfConfig): Record<string, unknown> {
     width: config.width,
     height: config.height,
     margin: config.margin,
+    outline: config.outline ?? true,
     timeout: 0,
   };
 }
@@ -479,20 +481,50 @@ export function buildPlantumlOptions(config: PlantumlConfig): { openMarker: stri
   };
 }
 
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 interface HtmlViewDataConfig {
   title: string;
+  author?: string;
   style: string;
   content: string;
   mermaidServer: string;
 }
 
+const MERMAID_CONTAINER_RE = /class=(?:"[^"]*\bmermaid\b[^"]*"|'[^']*\bmermaid\b[^']*')/;
+
 /** Builds the view model passed to the HTML template renderer. */
-export function buildHtmlViewData(config: HtmlViewDataConfig): { title: string; style: string; content: string; mermaid: string } {
+export function buildHtmlViewData(
+  config: HtmlViewDataConfig,
+): { title: string; authorMeta: string; style: string; content: string; mermaid: string; mermaidInit: string } {
+  const hasMermaid = MERMAID_CONTAINER_RE.test(config.content);
+  const author = typeof config.author === 'string' ? config.author.trim() : '';
+
   return {
-    title: config.title,
+    title: escapeHtmlText(config.title),
+    authorMeta: author ? '\n<meta name="author" content="' + escapeHtmlText(author) + '">' : '',
     style: config.style,
     content: config.content,
-    mermaid: '<script src="' + config.mermaidServer + '"></script>',
+    mermaid: hasMermaid ? '\n<script src="' + escapeHtmlText(config.mermaidServer) + '"></script>' : '',
+    mermaidInit: hasMermaid
+      ? '\n  <script>\n'
+        + '    if (typeof mermaid !== \'undefined\') {\n'
+        + '      mermaid.initialize({\n'
+        + '        startOnLoad: true,\n'
+        + '        theme: document.body.classList.contains(\'vscode-dark\') || document.body.classList.contains(\'vscode-high-contrast\')\n'
+        + '            ? \'dark\'\n'
+        + '            : \'default\'\n'
+        + '      });\n'
+        + '    }\n'
+        + '  </script>'
+      : '',
   };
 }
 
@@ -534,6 +566,90 @@ export function parseFrontMatter(text: string): { data: Record<string, unknown>;
   return {
     data: isPlainRecord(data) ? data : {},
     content: content,
+  };
+}
+
+export interface MarginConfig {
+  top: string;
+  right: string;
+  bottom: string;
+  left: string;
+}
+
+export interface DocumentExportSettings {
+  title: string;
+  author?: string;
+  format: string;
+  width: string;
+  height: string;
+  orientation: string;
+  margin: MarginConfig;
+  displayHeaderFooter: boolean;
+  headerTemplate: string;
+  footerTemplate: string;
+  styles: string[];
+  outline: boolean;
+}
+
+export interface ResolvedDocumentConfig extends DocumentExportSettings {
+  author: string;
+}
+
+function pickString(value: unknown, fallback: string, requireNonEmpty = false): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  if (requireNonEmpty && value.trim().length === 0) {
+    return fallback;
+  }
+  return value;
+}
+
+function pickBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function pickStyles(value: unknown, fallback: string[]): string[] {
+  if (typeof value === 'string') {
+    return value.trim().length > 0 ? [value] : fallback;
+  }
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+    return value;
+  }
+  return fallback;
+}
+
+/**
+ * Merges base VS Code export settings with per-document YAML front-matter
+ * overrides, ignoring any front-matter fields with unexpected types.
+ */
+export function resolveDocumentConfig(
+  settings: DocumentExportSettings,
+  frontMatter: Record<string, unknown>,
+): ResolvedDocumentConfig {
+  const fmMargin = isPlainRecord(frontMatter.margin) ? frontMatter.margin : undefined;
+  const orientation = frontMatter.orientation === 'portrait' || frontMatter.orientation === 'landscape'
+    ? frontMatter.orientation
+    : settings.orientation;
+
+  return {
+    title: pickString(frontMatter.title, settings.title, true),
+    author: pickString(frontMatter.author, settings.author ?? '', true),
+    format: pickString(frontMatter.format, settings.format, true),
+    width: pickString(frontMatter.width, settings.width),
+    height: pickString(frontMatter.height, settings.height),
+    orientation,
+    margin: {
+      top: fmMargin ? pickString(fmMargin.top, settings.margin.top) : settings.margin.top,
+      right: fmMargin ? pickString(fmMargin.right, settings.margin.right) : settings.margin.right,
+      bottom: fmMargin ? pickString(fmMargin.bottom, settings.margin.bottom) : settings.margin.bottom,
+      left: fmMargin ? pickString(fmMargin.left, settings.margin.left) : settings.margin.left,
+    },
+    displayHeaderFooter: pickBoolean(frontMatter.displayHeaderFooter, settings.displayHeaderFooter),
+    headerTemplate: pickString(frontMatter.headerTemplate, settings.headerTemplate),
+    footerTemplate: pickString(frontMatter.footerTemplate, settings.footerTemplate),
+    styles: pickStyles(frontMatter.styles, settings.styles),
+    outline: pickBoolean(frontMatter.outline, settings.outline),
   };
 }
 

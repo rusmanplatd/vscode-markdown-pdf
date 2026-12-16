@@ -168,11 +168,33 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
       let sanitizeReport: utils.SanitizeReport = { removedElements: [], strippedAttributes: [] };
       const env = collectEnvironment();
       const homeDir = os.homedir();
+      const text = editor.document.getText();
+      const matterParts = utils.parseFrontMatter(text);
+      const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
+      const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
+      const resolvedConfig = utils.resolveDocumentConfig({
+        title: path.basename(mdfilename),
+        format: docConfig['format'] || 'A4',
+        width: docConfig['width'] || '',
+        height: docConfig['height'] || '',
+        orientation: docConfig['orientation'] || '',
+        margin: {
+          top: docConfig['margin']['top'] || '',
+          right: docConfig['margin']['right'] || '',
+          bottom: docConfig['margin']['bottom'] || '',
+          left: docConfig['margin']['left'] || '',
+        },
+        displayHeaderFooter: docConfig['displayHeaderFooter'],
+        headerTemplate: docConfig['headerTemplate'] || '',
+        footerTemplate: docConfig['footerTemplate'] || '',
+        styles: Array.isArray(rootConfig['styles']) ? rootConfig['styles'] : [],
+        outline: typeof rootConfig['outline'] === 'boolean' ? rootConfig['outline'] : true,
+      }, matterParts.data);
+
       for (let i = 0; i < types.length; i++) {
         const type = types[i];
         if (types_format.indexOf(type) >= 0) {
           filename = mdfilename.replace(ext, '.' + type);
-          const text = editor.document.getText();
           const ctx: diagnostics.ConvertContext = {
             sourceFile: mdfilename,
             outputType: type,
@@ -182,7 +204,7 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
             sanitize: sanitizeMode,
           };
           logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
-          const converted = convertMarkdownToHtml(mdfilename, type, text, ctx, homeDir);
+          const converted = convertMarkdownToHtml(mdfilename, type, matterParts, ctx, homeDir);
           if (!converted) {
             // convertMarkdownToHtml already logged the failure and showed an error toast.
             // Skip this type instead of exporting a file with garbage content: makeHtml()
@@ -192,12 +214,12 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
           }
           // Report is identical across export types (same source + mode); keep the latest.
           sanitizeReport = converted.report;
-          const html = makeHtml(converted.html, uri, ctx, homeDir);
+          const html = makeHtml(converted.html, uri, resolvedConfig, ctx, homeDir);
           if (html === undefined) {
             // makeHtml already logged the failure and showed an error toast. Skip this type.
             continue;
           }
-          await exportPdf(html, filename, type, uri, ctx, homeDir);
+          await exportPdf(html, filename, type, uri, resolvedConfig, ctx, homeDir);
         } else {
           reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'markdownPdf()', context: 'type guard #2 (unexpected type "' + type + '")' });
           return;
@@ -265,11 +287,10 @@ function getFrontMatterRecord(data: Record<string, unknown>, key: string): Recor
 function convertMarkdownToHtml(
   filename: string,
   type: string,
-  text: string,
+  matterParts: { data: Record<string, unknown>; content: string },
   ctx: diagnostics.ConvertContext,
   homeDir: string
 ): { html: string; report: utils.SanitizeReport } | undefined {
-  const matterParts = utils.parseFrontMatter(text);
   let statusbarmessage: vscode.Disposable | undefined;
 
   try {
@@ -440,16 +461,14 @@ function convertMarkdownToHtml(
 function makeHtml(
   data: string | undefined,
   uri: vscode.Uri,
+  resolvedConfig: utils.ResolvedDocumentConfig,
   ctx: diagnostics.ConvertContext,
   homeDir: string
 ): string | undefined {
   try {
     // read styles
     let style = '';
-    style += readStyles(uri, data);
-
-    // get title
-    const title = path.basename(uri.fsPath);
+    style += readStyles(uri, data, resolvedConfig);
 
     // read template
     const filename = path.join(EXTENSION_ROOT, 'template', 'template.html');
@@ -459,7 +478,8 @@ function makeHtml(
     // compile template
     const view = utils.buildHtmlViewData({
       content: data as string,
-      title: title,
+      title: resolvedConfig.title,
+      author: resolvedConfig.author,
       style: style,
       mermaidServer: vscode.workspace.getConfiguration('markdown-pdf')['mermaidServer'] || ''
     });
@@ -489,6 +509,7 @@ function exportPdf(
   filename: string,
   type: string,
   uri: vscode.Uri,
+  resolvedConfig: utils.ResolvedDocumentConfig,
   ctx: diagnostics.ConvertContext,
   homeDir: string
 ): Thenable<void> {
@@ -589,22 +610,18 @@ function exportPdf(
         if (type == 'pdf') {
           const pdfConfig = {
             path: exportFilename as string,
-            width: vscode.workspace.getConfiguration('markdown-pdf', uri)['width'] || '',
-            height: vscode.workspace.getConfiguration('markdown-pdf', uri)['height'] || '',
-            format: vscode.workspace.getConfiguration('markdown-pdf', uri)['format'] || 'A4',
-            orientation: vscode.workspace.getConfiguration('markdown-pdf', uri)['orientation'] || '',
+            width: resolvedConfig.width,
+            height: resolvedConfig.height,
+            format: resolvedConfig.format,
+            orientation: resolvedConfig.orientation,
             scale: vscode.workspace.getConfiguration('markdown-pdf', uri)['scale'],
-            displayHeaderFooter: vscode.workspace.getConfiguration('markdown-pdf', uri)['displayHeaderFooter'],
-            headerTemplate: vscode.workspace.getConfiguration('markdown-pdf', uri)['headerTemplate'] || '',
-            footerTemplate: vscode.workspace.getConfiguration('markdown-pdf', uri)['footerTemplate'] || '',
+            displayHeaderFooter: resolvedConfig.displayHeaderFooter,
+            headerTemplate: resolvedConfig.headerTemplate,
+            footerTemplate: resolvedConfig.footerTemplate,
             printBackground: vscode.workspace.getConfiguration('markdown-pdf', uri)['printBackground'],
             pageRanges: vscode.workspace.getConfiguration('markdown-pdf', uri)['pageRanges'] || '',
-            margin: {
-              top: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['top'] || '',
-              right: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['right'] || '',
-              bottom: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['bottom'] || '',
-              left: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['left'] || ''
-            },
+            margin: resolvedConfig.margin,
+            outline: resolvedConfig.outline,
           };
           const pdfOptions = utils.buildPdfOptions(pdfConfig);
           await page.pdf(pdfOptions);
@@ -701,13 +718,17 @@ function mkdir(dirPath: string): void {
   fs.mkdirSync(dirPath, { recursive: true });
 }
 
-function readStyles(uri: vscode.Uri, htmlBody: string | undefined): string | undefined {
+function readStyles(
+  uri: vscode.Uri,
+  htmlBody: string | undefined,
+  resolvedConfig: utils.ResolvedDocumentConfig
+): string | undefined {
   try {
     const includeDefaultStyles = vscode.workspace.getConfiguration('markdown-pdf')['includeDefaultStyles'];
     const highlightStyle = vscode.workspace.getConfiguration('markdown-pdf')['highlightStyle'] || '';
     const highlight = vscode.workspace.getConfiguration('markdown-pdf')['highlight'];
     const markdownStyles = vscode.workspace.getConfiguration('markdown')['styles'] || [];
-    const markdownPdfStyles = vscode.workspace.getConfiguration('markdown-pdf')['styles'] || '';
+    const markdownPdfStyles = resolvedConfig.styles;
 
     let style = utils.buildStyleTags({
       includeDefaultStyles: includeDefaultStyles,

@@ -358,12 +358,14 @@ code {
 </head>
 <body>
   <script>
-    mermaid.initialize({
-      startOnLoad: true,
-      theme: document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
-          ? 'dark'
-          : 'default'
-    });
+    if (typeof mermaid !== 'undefined') {
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
+            ? 'dark'
+            : 'default'
+      });
+    }
   </script>
 <h1 id="mermaid">Mermaid</h1>
 <pre><code class="language-mermaid"><div class="mermaid">graph TD
