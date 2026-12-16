@@ -872,6 +872,46 @@ describe('utils', function () {
       assert.strictEqual(result.format, 'A4');
       assert.strictEqual(result.width, '');
       assert.strictEqual(result.height, '');
+      assert.strictEqual(result.outline, true);
+    });
+
+    it('should allow disabling PDF outline', function () {
+      const result = utils.buildPdfOptions({
+        path: '/out/test.pdf',
+        width: '',
+        height: '',
+        format: 'A4',
+        orientation: '',
+        scale: 1,
+        displayHeaderFooter: false,
+        headerTemplate: '',
+        footerTemplate: '',
+        printBackground: true,
+        pageRanges: '',
+        margin: { top: '', right: '', bottom: '', left: '' },
+        outline: false,
+      });
+      assert.strictEqual(result.outline, false);
+    });
+
+    it('should enable preferCSSPageSize and disable displayHeaderFooter in paged mode', function () {
+      const result = utils.buildPdfOptions({
+        path: '/out/book.pdf',
+        width: '',
+        height: '',
+        format: 'A4',
+        orientation: '',
+        scale: 1,
+        displayHeaderFooter: true,
+        headerTemplate: '',
+        footerTemplate: '',
+        printBackground: true,
+        pageRanges: '',
+        margin: { top: '', right: '', bottom: '', left: '' },
+        preferCSSPageSize: true,
+      });
+      assert.strictEqual(result.preferCSSPageSize, true);
+      assert.strictEqual(result.displayHeaderFooter, false);
     });
 
     it('should clear format when width is specified', function () {
@@ -1221,47 +1261,67 @@ describe('utils', function () {
   });
 
   describe('buildHtmlViewData', function () {
-    it('should build script tag from mermaidServer', function () {
+    it('should omit mermaid script and init when content has no mermaid containers', function () {
       const result = utils.buildHtmlViewData({
         content: '<h1>Hello</h1>',
         title: 'test.md',
         style: '<style>body{}</style>',
         mermaidServer: 'https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js',
       });
-      assert.strictEqual(result.mermaid, '<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>');
+      assert.strictEqual(result.mermaid, '');
+      assert.strictEqual(result.mermaidInit, '');
     });
 
-    it('should pass through title, style, and content', function () {
+    it('should inject mermaid script and guarded init when content has a mermaid container', function () {
+      const result = utils.buildHtmlViewData({
+        content: '<div class="mermaid">graph TD; A-->B;</div>',
+        title: 'diagram.md',
+        style: '',
+        mermaidServer: 'https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js',
+      });
+      assert.strictEqual(result.mermaid, '\n<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>');
+      assert.match(result.mermaidInit, /typeof mermaid !== 'undefined'/);
+      assert.match(result.mermaidInit, /mermaid\.initialize\(/);
+    });
+
+    it('should escape title and emit escaped authorMeta when author is provided', function () {
       const result = utils.buildHtmlViewData({
         content: '<p>body</p>',
-        title: 'README.md',
+        title: 'Thesis <Draft> & "Notes"',
+        author: 'Jane "J" <Doe>',
         style: '<style>h1{color:red}</style>',
         mermaidServer: '',
       });
-      assert.strictEqual(result.title, 'README.md');
+      assert.strictEqual(result.title, 'Thesis &lt;Draft&gt; &amp; &quot;Notes&quot;');
+      assert.strictEqual(result.authorMeta, '\n<meta name="author" content="Jane &quot;J&quot; &lt;Doe&gt;">');
       assert.strictEqual(result.style, '<style>h1{color:red}</style>');
       assert.strictEqual(result.content, '<p>body</p>');
     });
 
-    it('should handle empty mermaidServer', function () {
-      const result = utils.buildHtmlViewData({
-        content: '',
-        title: '',
-        style: '',
-        mermaidServer: '',
-      });
-      assert.strictEqual(result.mermaid, '<script src=""></script>');
-    });
-
-    it('should pass through empty content fields unchanged', function () {
+    it('should omit authorMeta when author is empty or omitted', function () {
       const result = utils.buildHtmlViewData({
         content: '',
         title: 'empty.md',
+        author: '   ',
         style: '',
         mermaidServer: 'https://example.com/mermaid.js',
       });
       assert.strictEqual(result.title, 'empty.md');
+      assert.strictEqual(result.authorMeta, '');
       assert.strictEqual(result.content, '');
+      assert.strictEqual(result.pagedScripts, '');
+    });
+
+    it('should inject PagedConfig and paged.polyfill.js when pagedPolyfillUrl is provided', function () {
+      const result = utils.buildHtmlViewData({
+        content: '<p>Book</p>',
+        title: 'book.md',
+        style: '',
+        mermaidServer: '',
+        pagedPolyfillUrl: 'file:///ext/node_modules/pagedjs/dist/paged.polyfill.js',
+      });
+      assert.match(result.pagedScripts, /window\.PagedConfig = \{ auto: false \};/);
+      assert.match(result.pagedScripts, /<script src="file:\/\/\/ext\/node_modules\/pagedjs\/dist\/paged\.polyfill\.js"><\/script>/);
     });
   });
 
@@ -2143,6 +2203,143 @@ describe('utils', function () {
     it('should return an empty string when KaTeX CSS is missing', function () {
       const result = utils.buildKatexStyleTag('/nonexistent-base-dir-for-test');
       assert.strictEqual(result, '');
+    });
+  });
+
+  describe('resolveDocumentConfig', function () {
+    const baseSettings: utils.DocumentExportSettings = {
+      title: 'chapter.md',
+      format: 'A4',
+      width: '',
+      height: '',
+      orientation: 'portrait',
+      margin: { top: '1.5cm', right: '1cm', bottom: '1cm', left: '1cm' },
+      displayHeaderFooter: true,
+      headerTemplate: '<header/>',
+      footerTemplate: '<footer/>',
+      styles: ['default.css'],
+      outline: true,
+      layoutEngine: 'standard',
+      layoutPreset: 'none',
+      duplex: false,
+    };
+
+    it('should fall back to workspace settings when front matter is empty', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {});
+      assert.deepStrictEqual(resolved, { ...baseSettings, author: '' });
+    });
+
+    it('should merge front-matter page, margin, metadata, style, and outline overrides', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        title: 'My PhD Thesis',
+        author: 'Jane Doe',
+        format: 'Letter',
+        orientation: 'landscape',
+        margin: { top: '2.5cm', left: '3cm' },
+        displayHeaderFooter: false,
+        headerTemplate: '<div/>',
+        footerTemplate: '<span/>',
+        styles: ['thesis.css'],
+        outline: false,
+      });
+
+      assert.strictEqual(resolved.title, 'My PhD Thesis');
+      assert.strictEqual(resolved.author, 'Jane Doe');
+      assert.strictEqual(resolved.format, 'Letter');
+      assert.strictEqual(resolved.orientation, 'landscape');
+      assert.deepStrictEqual(resolved.margin, {
+        top: '2.5cm',
+        right: '1cm',
+        bottom: '1cm',
+        left: '3cm',
+      });
+      assert.strictEqual(resolved.displayHeaderFooter, false);
+      assert.strictEqual(resolved.headerTemplate, '<div/>');
+      assert.strictEqual(resolved.footerTemplate, '<span/>');
+      assert.deepStrictEqual(resolved.styles, ['thesis.css']);
+      assert.strictEqual(resolved.outline, false);
+    });
+
+    it('should accept a single string for front-matter styles', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, { styles: 'book.css' });
+      assert.deepStrictEqual(resolved.styles, ['book.css']);
+    });
+
+    it('should ignore malformed front-matter values and fall back safely', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        title: '   ',
+        author: 42,
+        format: 123,
+        orientation: 'diagonal',
+        margin: '2cm',
+        displayHeaderFooter: 'yes',
+        styles: [1, 2],
+        outline: 'false',
+      });
+
+      assert.deepStrictEqual(resolved, { ...baseSettings, author: '' });
+    });
+
+    it('should layer VS Code settings < bookConfig < frontMatter', function () {
+      const resolved = utils.resolveDocumentConfig(
+        baseSettings,
+        { margin: { left: '2cm' } },
+        {
+          title: 'Book Title',
+          format: 'Letter',
+          margin: { top: '2.5cm', right: '1cm', bottom: '1cm', left: '3.5cm' },
+          styles: ['/book/thesis.css'],
+        },
+      );
+
+      assert.strictEqual(resolved.title, 'Book Title');
+      assert.strictEqual(resolved.format, 'Letter');
+      assert.strictEqual(resolved.margin.top, '2.5cm');
+      assert.strictEqual(resolved.margin.left, '2cm');
+      assert.deepStrictEqual(resolved.styles, ['/book/thesis.css']);
+    });
+
+    it('should resolve layoutEngine, layoutPreset, duplex, and generate @page CSS', function () {
+      const resolved = utils.resolveDocumentConfig(baseSettings, {
+        layout: { engine: 'paged', preset: 'thesis', duplex: true },
+        margin: { inner: '3.5cm', outer: '2.5cm' },
+      });
+      assert.strictEqual(resolved.layoutEngine, 'paged');
+      assert.strictEqual(resolved.layoutPreset, 'thesis');
+      assert.strictEqual(resolved.duplex, true);
+
+      const css = utils.buildPagedPageCss(resolved);
+      assert.match(css, /size: A4;/);
+      assert.match(css, /@page :left/);
+      assert.match(css, /margin-right: 3\.5cm;/);
+      assert.match(css, /@page :right/);
+      assert.match(css, /margin-left: 3\.5cm;/);
+    });
+
+    it('should load paged-base and preset CSS before user styles in buildStyleTags', function () {
+      const baseDir = path.resolve(__dirname, '..', '..');
+      const tags = utils.buildStyleTags({
+        includeDefaultStyles: true,
+        highlight: false,
+        highlightStyle: '',
+        markdownStyles: [],
+        markdownPdfStyles: ['user-override.css'],
+        baseDir,
+        layoutEngine: 'paged',
+        layoutPreset: 'thesis',
+        pagedPageCss: '<style>@page { size: Letter; }</style>',
+        resolveHrefFn: (href) => `file:///${href}`,
+      });
+
+      const pagedBaseIdx = tags.indexOf('Shared CSS Paged Media rules');
+      const thesisIdx = tags.indexOf('Academic Thesis Typography Preset');
+      const pageCssIdx = tags.indexOf('size: Letter;');
+      const userIdx = tags.indexOf('file:///user-override.css');
+
+      assert.ok(pagedBaseIdx >= 0, 'paged-base.css should be included');
+      assert.ok(thesisIdx > pagedBaseIdx, 'thesis.css should load after paged-base.css');
+      assert.ok(pageCssIdx > thesisIdx, '@page config CSS should load after preset');
+      assert.ok(userIdx > pageCssIdx, 'user styles should load last to override presets');
     });
   });
 });

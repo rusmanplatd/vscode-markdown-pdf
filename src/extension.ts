@@ -21,6 +21,15 @@ import { mathFencePlugin } from './markdown-it-math-fence';
 import { mathBracketsPlugin } from './markdown-it-math-brackets';
 import { renderMath } from './math-renderer';
 import { markdownItInclude } from './markdown-it-include';
+import { markdownItFootnotes } from './markdown-it-footnotes';
+import { AcademicConfig, AcademicIndex, AcademicNumberingMode, indexMarkdownSource } from './academic-index';
+import { markdownItCrossref } from './markdown-it-crossref';
+import { markdownItLists } from './markdown-it-lists';
+import { CitationManager, markdownItCitations } from './citations';
+import { BookAcademicConfig, discoverBookManifest, loadBookManifest } from './book-manifest';
+import { assembleBook } from './book-assembler';
+import { BookAuthoringController } from './book-vscode-adapter';
+import { BookTreeNode } from './book-tree-view';
 import puppeteer from 'puppeteer-core';
 
 const EXTENSION_ROOT = path.join(__dirname, '..');
@@ -101,10 +110,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('extension.markdown-pdf.jpeg', async function () { await markdownPdf('jpeg'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.all', async function () { await markdownPdf('all'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.diagnostics', outputDiagnostics),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportBook', async function () { await exportBookProject('book'); }),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportChapter', async function (node?: BookTreeNode) { await exportBookProject('chapter', node?.filePath); }),
   ];
   commands.forEach(function (command) {
     context.subscriptions.push(command);
   });
+
+  new BookAuthoringController(context);
 
   const isConvertOnSave = vscode.workspace.getConfiguration('markdown-pdf')['convertOnSave'];
   if (isConvertOnSave) {
@@ -116,6 +129,259 @@ export function activate(context: vscode.ExtensionContext): void {
 // this method is called when your extension is deactivated
 /** Deactivates the extension. Currently a no-op; kept for VS Code API compatibility. */
 export function deactivate(): void {
+}
+
+interface AcademicRuntimeContext {
+  config: AcademicConfig;
+  footnotes: boolean;
+  footnoteMode?: 'endnote' | 'paged';
+  index?: AcademicIndex;
+  chapterIndex?: number;
+  citationManager?: CitationManager;
+  citedKeys?: Set<string>;
+}
+
+function resolveAcademicSettings(
+  uri: vscode.Uri | undefined,
+  frontMatter: Record<string, unknown>,
+  bookAcademic?: BookAcademicConfig,
+): { config: AcademicConfig; footnotes: boolean; bibliography: string[]; csl: string } {
+  const cfg = vscode.workspace.getConfiguration('markdown-pdf.academic', uri);
+  const fmBib = frontMatter['bibliography'];
+  let bibliography: string[] = [];
+  if (typeof fmBib === 'string' && fmBib.trim()) {
+    bibliography = [fmBib.trim()];
+  } else if (Array.isArray(fmBib) && fmBib.every((b) => typeof b === 'string')) {
+    bibliography = fmBib.map((b) => b.trim()).filter(Boolean);
+  } else if (bookAcademic?.bibliography && bookAcademic.bibliography.length > 0) {
+    bibliography = bookAcademic.bibliography;
+  } else {
+    const settingBib = cfg.get<string>('bibliography', '');
+    if (typeof settingBib === 'string' && settingBib.trim()) {
+      bibliography = [settingBib.trim()];
+    }
+  }
+
+  const numberingRaw = (typeof frontMatter['numbering'] === 'string' ? frontMatter['numbering'] : undefined)
+    ?? bookAcademic?.numbering
+    ?? cfg.get<AcademicNumberingMode>('numbering', 'flat');
+  const numbering: AcademicNumberingMode = (numberingRaw === 'chapter' || numberingRaw === 'flat' || numberingRaw === 'none')
+    ? numberingRaw
+    : 'flat';
+
+  const sectionNumbers = typeof frontMatter['sectionNumbers'] === 'boolean'
+    ? frontMatter['sectionNumbers']
+    : (bookAcademic?.sectionNumbers ?? cfg.get<boolean>('sectionNumbers', false));
+
+  const tocDepth = typeof frontMatter['tocDepth'] === 'number' && frontMatter['tocDepth'] >= 1
+    ? Math.floor(frontMatter['tocDepth'])
+    : (bookAcademic?.tocDepth ?? cfg.get<number>('tocDepth', 3));
+
+  const footnotes = typeof frontMatter['footnotes'] === 'boolean'
+    ? frontMatter['footnotes']
+    : (bookAcademic?.footnotes ?? cfg.get<boolean>('footnotes', true));
+
+  const csl = (typeof frontMatter['csl'] === 'string' && frontMatter['csl'].trim())
+    ? frontMatter['csl'].trim()
+    : (bookAcademic?.csl ?? cfg.get<string>('csl', 'apa'));
+
+  return {
+    config: { numbering, sectionNumbers, tocDepth },
+    footnotes,
+    bibliography,
+    csl,
+  };
+}
+function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): utils.DocumentExportSettings {
+  const docConfig = vscode.workspace.getConfiguration('markdown-pdf', uri);
+  const rootConfig = vscode.workspace.getConfiguration('markdown-pdf');
+  const layoutConfig = vscode.workspace.getConfiguration('markdown-pdf.layout', uri);
+  const engine = layoutConfig.get<string>('engine', 'standard');
+  const preset = layoutConfig.get<string>('preset', 'none');
+  return {
+    title: fallbackTitle,
+    format: docConfig['format'] || 'A4',
+    width: docConfig['width'] || '',
+    height: docConfig['height'] || '',
+    orientation: docConfig['orientation'] || '',
+    margin: {
+      top: docConfig['margin']['top'] || '',
+      right: docConfig['margin']['right'] || '',
+      bottom: docConfig['margin']['bottom'] || '',
+      left: docConfig['margin']['left'] || '',
+    },
+    displayHeaderFooter: docConfig['displayHeaderFooter'],
+    headerTemplate: docConfig['headerTemplate'] || '',
+    footerTemplate: docConfig['footerTemplate'] || '',
+    styles: Array.isArray(rootConfig['styles']) ? rootConfig['styles'] : [],
+    outline: typeof rootConfig['outline'] === 'boolean' ? rootConfig['outline'] : true,
+    layoutEngine: engine === 'paged' ? 'paged' : 'standard',
+    layoutPreset: (preset === 'thesis' || preset === 'book' || preset === 'novel') ? preset : 'none',
+    duplex: layoutConfig.get<boolean>('duplex', false),
+  };
+}
+
+async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: string): Promise<void> {
+  try {
+    let uri: vscode.Uri;
+    let mdfilename: string;
+
+    if (overrideFilePath) {
+      mdfilename = overrideFilePath;
+      uri = vscode.Uri.file(mdfilename);
+    } else {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        logger.logWarn('Book export aborted: no active editor.');
+        vscode.window.showWarningMessage('No active Editor!');
+        return;
+      }
+      if (editor.document.languageId !== 'markdown') {
+        logger.logWarn('Book export aborted: active document is not markdown.');
+        vscode.window.showWarningMessage('It is not a markdown mode!');
+        return;
+      }
+
+      uri = editor.document.uri;
+      mdfilename = uri.fsPath;
+    }
+    if (!utils.isExistsPath(mdfilename)) {
+      vscode.window.showWarningMessage('Please save the file to a local folder before exporting.');
+      return;
+    }
+
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    const manifestPath = discoverBookManifest(mdfilename, workspaceFolder ? workspaceFolder.uri.fsPath : undefined);
+    if (!manifestPath) {
+      vscode.window.showWarningMessage('No book.yaml or markdown-pdf.book.yaml found in workspace.');
+      return;
+    }
+
+    const manifest = loadBookManifest(manifestPath);
+    const types = utils.resolveExportTypes('settings', vscode.workspace.getConfiguration('markdown-pdf')['type']);
+    if (!types || types.length === 0) {
+      reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'exportBookProject()' });
+      return;
+    }
+
+    const typesFormat = ['html', 'pdf', 'png', 'jpeg'];
+    const sanitizeMode = (vscode.workspace.getConfiguration('markdown-pdf')['sanitize'] || 'gfm') as utils.SanitizeMode;
+    const env = collectEnvironment();
+    const homeDir = os.homedir();
+    let sanitizeReport: utils.SanitizeReport = { removedElements: [], strippedAttributes: [] };
+
+    const baseOutputPath = mode === 'book'
+      ? (manifest.output || path.join(manifest.bookRoot, path.basename(manifest.bookRoot) + '.pdf'))
+      : mdfilename;
+    const baseOutputExt = path.extname(baseOutputPath) || '.pdf';
+    const baseOutputUri = vscode.Uri.file(baseOutputPath);
+
+    for (const type of types) {
+      if (typesFormat.indexOf(type) < 0) {
+        reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'exportBookProject()' });
+        return;
+      }
+
+      const outFilename = baseOutputPath.slice(0, baseOutputPath.length - baseOutputExt.length) + '.' + type;
+      const ctx: diagnostics.ConvertContext = {
+        sourceFile: mode === 'book' ? manifest.manifestPath : mdfilename,
+        outputType: type,
+        executablePath: vscode.workspace.getConfiguration('markdown-pdf')['executablePath'] || '',
+        autoDownload: getAutoDownload(),
+        outputDirectory: vscode.workspace.getConfiguration('markdown-pdf')['outputDirectory'] || '',
+        sanitize: sanitizeMode,
+      };
+      logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
+
+      const academicResolved = resolveAcademicSettings(baseOutputUri, {}, {
+        numbering: 'chapter',
+        ...(manifest.academic ?? {}),
+      });
+      const academicIndex = new AcademicIndex(academicResolved.config);
+      const citedKeys = new Set<string>();
+      const citationManager = academicResolved.bibliography.length > 0
+        ? CitationManager.create({
+            bibFiles: academicResolved.bibliography,
+            style: academicResolved.csl,
+            baseDir: manifest.bookRoot,
+            onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+          })
+        : undefined;
+
+      const pass1Md = markdownIt({ html: true });
+      pass1Md.use(markdownItKatex, { enableBareBlocks: true, enableMathBlockInHtml: false });
+
+      const bookBaseSettings = readWorkspaceExportSettings(baseOutputUri, path.basename(baseOutputPath));
+      const bookResolvedPreview = utils.resolveDocumentConfig(bookBaseSettings, {}, manifest.exportDefaults);
+      const bookFootnoteMode: 'endnote' | 'paged' = bookResolvedPreview.layoutEngine === 'paged' ? 'paged' : 'endnote';
+
+      const assembled = assembleBook({
+        manifest,
+        chapterPath: mode === 'chapter' ? mdfilename : undefined,
+        academicIndex,
+        citationManager,
+        citedKeys,
+        indexChapter: (body, _filePath, chIdx) => {
+          indexMarkdownSource(pass1Md, body, academicIndex, chIdx);
+        },
+        renderMarkdown: (body, filePath, chCtx) => {
+          const res = convertMarkdownToHtml(filePath, type, { data: {}, content: body }, ctx, homeDir, {
+            config: academicResolved.config,
+            footnotes: academicResolved.footnotes,
+            footnoteMode: bookFootnoteMode,
+            index: academicIndex,
+            chapterIndex: chCtx?.chapterIndex ?? 1,
+            citationManager,
+            citedKeys,
+          });
+          if (res) {
+            sanitizeReport.removedElements.push(...res.report.removedElements);
+            sanitizeReport.strippedAttributes.push(...res.report.strippedAttributes);
+            return res.html;
+          }
+          return '';
+        },
+      });
+
+      let bodyHtml = assembled.html;
+      let frontMatter: Record<string, unknown> = assembled.activeChapterFrontMatter;
+
+      if (mode === 'chapter' && !assembled.chapterFound) {
+        vscode.window.showWarningMessage(
+          `Current file '${path.basename(mdfilename)}' is not listed in ${path.basename(manifest.manifestPath)}; exporting standalone with book defaults.`
+        );
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const parsed = utils.parseFrontMatter(doc.getText());
+        frontMatter = parsed.data;
+        const converted = convertMarkdownToHtml(mdfilename, type, parsed, ctx, homeDir);
+        if (!converted) {
+          continue;
+        }
+        sanitizeReport = converted.report;
+        bodyHtml = converted.html;
+      }
+
+      const baseSettings = readWorkspaceExportSettings(
+        baseOutputUri,
+        path.basename(baseOutputPath),
+      );
+      const resolvedConfig = utils.resolveDocumentConfig(
+        baseSettings,
+        mode === 'book' ? {} : frontMatter,
+        manifest.exportDefaults,
+      );
+
+      const html = makeHtml(bodyHtml, baseOutputUri, resolvedConfig, ctx, homeDir);
+      if (html === undefined) {
+        continue;
+      }
+      await exportPdf(html, outFilename, type, baseOutputUri, ctx, homeDir, resolvedConfig);
+    }
+
+    notifySanitize(sanitizeReport, sanitizeMode, false);
+  } catch (error) {
+    reportError({ operation: EXPORT_FAILED_MSG, where: 'exportBookProject()', error });
+  }
 }
 
 async function markdownPdf(option_type: string, isOnSave = false): Promise<void> {
@@ -168,11 +434,17 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
       let sanitizeReport: utils.SanitizeReport = { removedElements: [], strippedAttributes: [] };
       const env = collectEnvironment();
       const homeDir = os.homedir();
+      const text = editor.document.getText();
+      const matterParts = utils.parseFrontMatter(text);
+      const resolvedConfig = utils.resolveDocumentConfig(
+        readWorkspaceExportSettings(uri, path.basename(mdfilename)),
+        matterParts.data,
+      );
+
       for (let i = 0; i < types.length; i++) {
         const type = types[i];
         if (types_format.indexOf(type) >= 0) {
           filename = mdfilename.replace(ext, '.' + type);
-          const text = editor.document.getText();
           const ctx: diagnostics.ConvertContext = {
             sourceFile: mdfilename,
             outputType: type,
@@ -182,7 +454,21 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
             sanitize: sanitizeMode,
           };
           logger.logInfo(diagnostics.buildStartDiagnostics(env, ctx, homeDir));
-          const converted = convertMarkdownToHtml(mdfilename, type, text, ctx, homeDir);
+          const singleAcademic = resolveAcademicSettings(uri, matterParts.data);
+          const converted = convertMarkdownToHtml(mdfilename, type, matterParts, ctx, homeDir, {
+            config: singleAcademic.config,
+            footnotes: singleAcademic.footnotes,
+            footnoteMode: resolvedConfig.layoutEngine === 'paged' ? 'paged' : 'endnote',
+            citationManager: singleAcademic.bibliography.length > 0
+              ? CitationManager.create({
+                  bibFiles: singleAcademic.bibliography,
+                  style: singleAcademic.csl,
+                  baseDir: path.dirname(mdfilename),
+                  onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+                })
+              : undefined,
+            citedKeys: new Set<string>(),
+          });
           if (!converted) {
             // convertMarkdownToHtml already logged the failure and showed an error toast.
             // Skip this type instead of exporting a file with garbage content: makeHtml()
@@ -192,12 +478,12 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
           }
           // Report is identical across export types (same source + mode); keep the latest.
           sanitizeReport = converted.report;
-          const html = makeHtml(converted.html, uri, ctx, homeDir);
+          const html = makeHtml(converted.html, uri, resolvedConfig, ctx, homeDir);
           if (html === undefined) {
             // makeHtml already logged the failure and showed an error toast. Skip this type.
             continue;
           }
-          await exportPdf(html, filename, type, uri, ctx, homeDir);
+          await exportPdf(html, filename, type, uri, ctx, homeDir, resolvedConfig);
         } else {
           reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'markdownPdf()', context: 'type guard #2 (unexpected type "' + type + '")' });
           return;
@@ -265,11 +551,11 @@ function getFrontMatterRecord(data: Record<string, unknown>, key: string): Recor
 function convertMarkdownToHtml(
   filename: string,
   type: string,
-  text: string,
+  matterParts: { data: Record<string, unknown>; content: string },
   ctx: diagnostics.ConvertContext,
-  homeDir: string
+  homeDir: string,
+  academicRuntime?: AcademicRuntimeContext
 ): { html: string; report: utils.SanitizeReport } | undefined {
-  const matterParts = utils.parseFrontMatter(text);
   let statusbarmessage: vscode.Disposable | undefined;
 
   try {
@@ -331,6 +617,43 @@ function convertMarkdownToHtml(
         slugify: utils.Slug
       };
       md.use(markdownItNamedHeaders, tocOptions);
+
+      // Academic footnotes, cross-references, generated lists, and citations
+      const resolvedAcademic: AcademicRuntimeContext = academicRuntime ?? (() => {
+        const res = resolveAcademicSettings(vscode.Uri.file(filename), matterParts.data);
+        const manager = res.bibliography.length > 0
+          ? CitationManager.create({
+              bibFiles: res.bibliography,
+              style: res.csl,
+              baseDir: path.dirname(filename),
+              onMissingKey: (key) => logger.logWarn('Missing citation key: @' + key),
+            })
+          : undefined;
+        return {
+          config: res.config,
+          footnotes: res.footnotes,
+          citationManager: manager,
+          citedKeys: new Set<string>(),
+        };
+      })();
+
+      if (resolvedAcademic.footnotes) {
+        md.use(markdownItFootnotes, { mode: resolvedAcademic.footnoteMode ?? 'endnote' });
+      }
+      md.use(markdownItCrossref, {
+        index: resolvedAcademic.index,
+        config: resolvedAcademic.config,
+        chapterIndex: resolvedAcademic.chapterIndex ?? 1,
+        onUnresolvedRef: (id) => logger.logWarn('Unresolved cross-reference: @' + id),
+      });
+      md.use(markdownItLists, { index: resolvedAcademic.index });
+      if (resolvedAcademic.citationManager) {
+        md.use(markdownItCitations, {
+          manager: resolvedAcademic.citationManager,
+          citedKeys: resolvedAcademic.citedKeys,
+          autoAppendBibliography: !resolvedAcademic.index,
+        });
+      }
 
       // markdown-it-container
       // https://github.com/markdown-it/markdown-it-container
@@ -440,28 +763,32 @@ function convertMarkdownToHtml(
 function makeHtml(
   data: string | undefined,
   uri: vscode.Uri,
+  resolvedConfig: utils.ResolvedDocumentConfig,
   ctx: diagnostics.ConvertContext,
   homeDir: string
 ): string | undefined {
   try {
     // read styles
     let style = '';
-    style += readStyles(uri, data);
-
-    // get title
-    const title = path.basename(uri.fsPath);
+    style += readStyles(uri, data, resolvedConfig);
 
     // read template
     const filename = path.join(EXTENSION_ROOT, 'template', 'template.html');
     const template = utils.readFile(filename);
 
+    const pagedPolyfillUrl = resolvedConfig.layoutEngine === 'paged'
+      ? vscode.Uri.file(path.join(EXTENSION_ROOT, 'node_modules', 'pagedjs', 'dist', 'paged.polyfill.js')).toString()
+      : undefined;
+
     // read mermaid javascripts
     // compile template
     const view = utils.buildHtmlViewData({
       content: data as string,
-      title: title,
+      title: resolvedConfig.title,
+      author: resolvedConfig.author,
       style: style,
-      mermaidServer: vscode.workspace.getConfiguration('markdown-pdf')['mermaidServer'] || ''
+      mermaidServer: vscode.workspace.getConfiguration('markdown-pdf')['mermaidServer'] || '',
+      pagedPolyfillUrl,
     });
     return utils.renderTemplate(template as string, view);
   } catch (error) {
@@ -473,12 +800,11 @@ function makeHtml(
  * export a html to a html file
  */
 function exportHtml(data: string, filename: string): void {
-  fs.writeFile(filename, data, 'utf-8', function (error) {
-    if (error) {
-      reportError({ operation: 'Failed to write the HTML file.', where: 'exportHtml()', error, classify: true });
-      return;
-    }
-  });
+  try {
+    fs.writeFileSync(filename, data, 'utf-8');
+  } catch (error) {
+    reportError({ operation: 'Failed to write the HTML file.', where: 'exportHtml()', error, classify: true });
+  }
 }
 
 /*
@@ -490,7 +816,8 @@ function exportPdf(
   type: string,
   uri: vscode.Uri,
   ctx: diagnostics.ConvertContext,
-  homeDir: string
+  homeDir: string,
+  resolvedConfig: utils.ResolvedDocumentConfig
 ): Thenable<void> {
   if (data === undefined) {
     // The HTML pipeline failed upstream (already logged + toasted). Callers skip on
@@ -584,27 +911,43 @@ function exportPdf(
         });
         await page.setDefaultTimeout(0);
         await page.goto(vscode.Uri.file(tmpfilename).toString(), { waitUntil: 'networkidle0' });
+
+        if (resolvedConfig.layoutEngine === 'paged' && type == 'pdf') {
+          await page.evaluate(async () => {
+            if (document.fonts && document.fonts.ready) {
+              await document.fonts.ready;
+            }
+            const win = window as unknown as {
+              mermaid?: { run?: () => Promise<void> };
+              PagedPolyfill?: { preview: () => Promise<unknown> };
+            };
+            if (document.querySelector('.mermaid') && win.mermaid && typeof win.mermaid.run === 'function') {
+              await win.mermaid.run();
+            }
+            if (win.PagedPolyfill && typeof win.PagedPolyfill.preview === 'function') {
+              await win.PagedPolyfill.preview();
+            }
+          });
+        }
+
         // generate pdf
         // https://github.com/GoogleChrome/puppeteer/blob/master/docs/api.md#pagepdfoptions
         if (type == 'pdf') {
           const pdfConfig = {
             path: exportFilename as string,
-            width: vscode.workspace.getConfiguration('markdown-pdf', uri)['width'] || '',
-            height: vscode.workspace.getConfiguration('markdown-pdf', uri)['height'] || '',
-            format: vscode.workspace.getConfiguration('markdown-pdf', uri)['format'] || 'A4',
-            orientation: vscode.workspace.getConfiguration('markdown-pdf', uri)['orientation'] || '',
+            width: resolvedConfig.width,
+            height: resolvedConfig.height,
+            format: resolvedConfig.format,
+            orientation: resolvedConfig.orientation,
             scale: vscode.workspace.getConfiguration('markdown-pdf', uri)['scale'],
-            displayHeaderFooter: vscode.workspace.getConfiguration('markdown-pdf', uri)['displayHeaderFooter'],
-            headerTemplate: vscode.workspace.getConfiguration('markdown-pdf', uri)['headerTemplate'] || '',
-            footerTemplate: vscode.workspace.getConfiguration('markdown-pdf', uri)['footerTemplate'] || '',
+            displayHeaderFooter: resolvedConfig.displayHeaderFooter,
+            headerTemplate: resolvedConfig.headerTemplate,
+            footerTemplate: resolvedConfig.footerTemplate,
             printBackground: vscode.workspace.getConfiguration('markdown-pdf', uri)['printBackground'],
             pageRanges: vscode.workspace.getConfiguration('markdown-pdf', uri)['pageRanges'] || '',
-            margin: {
-              top: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['top'] || '',
-              right: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['right'] || '',
-              bottom: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['bottom'] || '',
-              left: vscode.workspace.getConfiguration('markdown-pdf', uri)['margin']['left'] || ''
-            },
+            margin: resolvedConfig.margin,
+            outline: resolvedConfig.outline,
+            preferCSSPageSize: resolvedConfig.layoutEngine === 'paged',
           };
           const pdfOptions = utils.buildPdfOptions(pdfConfig);
           await page.pdf(pdfOptions);
@@ -701,13 +1044,17 @@ function mkdir(dirPath: string): void {
   fs.mkdirSync(dirPath, { recursive: true });
 }
 
-function readStyles(uri: vscode.Uri, htmlBody: string | undefined): string | undefined {
+function readStyles(
+  uri: vscode.Uri,
+  htmlBody: string | undefined,
+  resolvedConfig: utils.ResolvedDocumentConfig
+): string | undefined {
   try {
     const includeDefaultStyles = vscode.workspace.getConfiguration('markdown-pdf')['includeDefaultStyles'];
     const highlightStyle = vscode.workspace.getConfiguration('markdown-pdf')['highlightStyle'] || '';
     const highlight = vscode.workspace.getConfiguration('markdown-pdf')['highlight'];
     const markdownStyles = vscode.workspace.getConfiguration('markdown')['styles'] || [];
-    const markdownPdfStyles = vscode.workspace.getConfiguration('markdown-pdf')['styles'] || '';
+    const markdownPdfStyles = resolvedConfig.styles;
 
     let style = utils.buildStyleTags({
       includeDefaultStyles: includeDefaultStyles,
@@ -716,6 +1063,9 @@ function readStyles(uri: vscode.Uri, htmlBody: string | undefined): string | und
       markdownStyles: markdownStyles,
       markdownPdfStyles: markdownPdfStyles,
       baseDir: EXTENSION_ROOT,
+      layoutEngine: resolvedConfig.layoutEngine,
+      layoutPreset: resolvedConfig.layoutPreset,
+      pagedPageCss: resolvedConfig.layoutEngine === 'paged' ? utils.buildPagedPageCss(resolvedConfig) : undefined,
       onMissingHighlightStyle: function (requestedStyle: string, resolvedStyle: string) {
         vscode.window.showWarningMessage(
           'The configured markdown-pdf.highlightStyle "' + requestedStyle +

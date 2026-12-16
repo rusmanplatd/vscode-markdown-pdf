@@ -2,7 +2,7 @@
   "name": "markdown-pdf",
   "displayName": "Markdown PDF",
   "description": "Convert Markdown to PDF",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "publisher": "yzane",
   "icon": "images/icon.png",
   "engines": {
@@ -35,6 +35,8 @@
     "onCommand:extension.markdown-pdf.jpeg",
     "onCommand:extension.markdown-pdf.all",
     "onCommand:extension.markdown-pdf.diagnostics",
+    "onCommand:extension.markdown-pdf.exportBook",
+    "onCommand:extension.markdown-pdf.exportChapter",
     "onLanguage:markdown"
   ],
   "main": "./dist/extension",
@@ -74,8 +76,35 @@
         "command": "extension.markdown-pdf.diagnostics",
         "title": "Markdown PDF: Output Diagnostics",
         "group": "markdown-pdf"
+      },
+      {
+        "command": "extension.markdown-pdf.exportBook",
+        "title": "Markdown PDF: Export Book",
+        "group": "markdown-pdf",
+        "icon": "$(book)"
+      },
+      {
+        "command": "extension.markdown-pdf.exportChapter",
+        "title": "Markdown PDF: Export Current Chapter",
+        "group": "markdown-pdf",
+        "icon": "$(file-pdf)"
+      },
+      {
+        "command": "extension.markdown-pdf.refreshBookOutline",
+        "title": "Markdown PDF: Refresh Book Outline",
+        "group": "markdown-pdf",
+        "icon": "$(refresh)"
       }
     ],
+    "views": {
+      "explorer": [
+        {
+          "id": "markdownPdf.bookOutline",
+          "name": "Book Outline",
+          "when": "markdownPdf.hasBookManifest"
+        }
+      ]
+    },
     "menus": {
       "commandPalette": [
         {
@@ -104,6 +133,14 @@
         },
         {
           "command": "extension.markdown-pdf.diagnostics"
+        },
+        {
+          "when": "resourceLangId == markdown",
+          "command": "extension.markdown-pdf.exportBook"
+        },
+        {
+          "when": "resourceLangId == markdown",
+          "command": "extension.markdown-pdf.exportChapter"
         }
       ],
       "editor/context": [
@@ -136,6 +173,35 @@
           "when": "resourceLangId == markdown",
           "command": "extension.markdown-pdf.all",
           "group": "markdown-pdf@6"
+        },
+        {
+          "when": "resourceLangId == markdown",
+          "command": "extension.markdown-pdf.exportBook",
+          "group": "markdown-pdf@7"
+        },
+        {
+          "when": "resourceLangId == markdown",
+          "command": "extension.markdown-pdf.exportChapter",
+          "group": "markdown-pdf@8"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "extension.markdown-pdf.exportBook",
+          "when": "view == markdownPdf.bookOutline",
+          "group": "navigation@1"
+        },
+        {
+          "command": "extension.markdown-pdf.refreshBookOutline",
+          "when": "view == markdownPdf.bookOutline",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "extension.markdown-pdf.exportChapter",
+          "when": "view == markdownPdf.bookOutline && viewItem == bookChapter",
+          "group": "inline"
         }
       ]
     },
@@ -936,6 +1002,76 @@
             "type": "string"
           },
           "markdownDescription": "User-defined KaTeX macros passed to the KaTeX renderer. Example: `{ \"\\\\RR\": \"\\\\mathbb{R}\" }`. See https://katex.org/docs/options.html for details."
+        },
+        "markdown-pdf.outline": {
+          "type": "boolean",
+          "default": true,
+          "description": "pdf only. Generate PDF document outline (bookmarks) from headings."
+        },
+        "markdown-pdf.academic.footnotes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Markdown footnotes ([^1], ^[inline])."
+        },
+        "markdown-pdf.academic.numbering": {
+          "type": "string",
+          "enum": [
+            "chapter",
+            "flat",
+            "none"
+          ],
+          "default": "flat",
+          "description": "Numbering style for labeled figures, tables, and equations."
+        },
+        "markdown-pdf.academic.sectionNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Prepend hierarchical section numbers (e.g. 1.2) to headings."
+        },
+        "markdown-pdf.academic.tocDepth": {
+          "type": "number",
+          "default": 3,
+          "description": "Maximum heading depth included in [[TOC]] / book toc."
+        },
+        "markdown-pdf.academic.bibliography": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a BibTeX (.bib) or CSL-JSON bibliography file."
+        },
+        "markdown-pdf.academic.csl": {
+          "type": "string",
+          "default": "apa",
+          "description": "Citation style preset (apa, ieee, chicago, vancouver, harvard) or path to a .csl file."
+        },
+        "markdown-pdf.layout.engine": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "paged"
+          ],
+          "default": "standard",
+          "description": "PDF layout engine: 'standard' (fast Chromium page.pdf) or 'paged' (Paged.js CSS Paged Media for books and theses)."
+        },
+        "markdown-pdf.layout.preset": {
+          "type": "string",
+          "enum": [
+            "none",
+            "thesis",
+            "book",
+            "novel"
+          ],
+          "default": "none",
+          "description": "Built-in book/thesis typography preset."
+        },
+        "markdown-pdf.layout.duplex": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable mirrored left/right margins and alternating running headers in paged mode."
+        },
+        "markdown-pdf.authoring.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable real-time editor warnings for unresolved cross-references, missing citation keys, duplicate labels, and missing assets."
         }
       }
     }
@@ -967,6 +1103,9 @@
     "typescript": "^6.0.2"
   },
   "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-bibtex": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
     "@vscode/markdown-it-katex": "^1.1.2",
     "emoji-images": "^0.1.1",
     "highlight.js": "^11.11.1",
@@ -976,6 +1115,7 @@
     "markdown-it-container": "^4.0.0",
     "markdown-it-emoji": "^3.0.0",
     "markdown-it-plantuml": "^1.4.1",
+    "pagedjs": "^0.4.3",
     "plantuml-encoder": "^1.4.0",
     "puppeteer-core": "^24.40.0"
   }

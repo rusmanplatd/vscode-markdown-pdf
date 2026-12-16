@@ -31,5 +31,8 @@ describe('.vscodeignore', function () {
   it('should re-include runtime asset packages', function () {
     assert.match(vscodeignore, /^!node_modules\/emoji-images\/pngs\/\*\*$/m);
     assert.match(vscodeignore, /^!node_modules\/highlight\.js\/styles\/\*\*$/m);
+    assert.match(vscodeignore, /^!node_modules\/pagedjs\/dist\/paged\.polyfill\.js$/m);
+    const polyfillPath = path.join(__dirname, '..', '..', 'node_modules', 'pagedjs', 'dist', 'paged.polyfill.js');
+    assert.ok(fs.existsSync(polyfillPath), 'paged.polyfill.js must exist');
   });
 });

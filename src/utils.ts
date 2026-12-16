@@ -299,6 +299,9 @@ interface BuildStyleTagsOptions {
   markdownStyles: string[] | string;
   markdownPdfStyles: string[] | string;
   baseDir: string;
+  layoutEngine?: LayoutEngine;
+  layoutPreset?: LayoutPreset;
+  pagedPageCss?: string;
   onMissingHighlightStyle?: (requestedStyle: string, resolvedStyle: string) => void;
   resolveHrefFn: (href: string) => string;
 }
@@ -341,6 +344,18 @@ export function buildStyleTags(options: BuildStyleTagsOptions): string {
     style += makeCss(filename);
   }
 
+  if (options.layoutEngine === 'paged') {
+    style += makeCss(path.join(options.baseDir, 'styles', 'presets', 'paged-base.css'));
+  }
+
+  if (options.layoutPreset && options.layoutPreset !== 'none') {
+    style += makeCss(path.join(options.baseDir, 'styles', 'presets', `${options.layoutPreset}.css`));
+  }
+
+  if (options.layoutEngine === 'paged' && options.pagedPageCss) {
+    style += options.pagedPageCss;
+  }
+
   if (options.markdownPdfStyles && Array.isArray(options.markdownPdfStyles) && options.markdownPdfStyles.length > 0) {
     for (let i = 0; i < options.markdownPdfStyles.length; i++) {
       const markdownPdfHref = options.resolveHrefFn(options.markdownPdfStyles[i]);
@@ -364,6 +379,8 @@ interface PdfConfig {
   printBackground: boolean;
   pageRanges: string;
   margin: { top: string; right: string; bottom: string; left: string };
+  outline?: boolean;
+  preferCSSPageSize?: boolean;
 }
 
 /** Builds the options object passed to Puppeteer's page.pdf() call. */
@@ -376,7 +393,7 @@ export function buildPdfOptions(config: PdfConfig): Record<string, unknown> {
   return {
     path: config.path,
     scale: config.scale,
-    displayHeaderFooter: config.displayHeaderFooter,
+    displayHeaderFooter: config.preferCSSPageSize ? false : config.displayHeaderFooter,
     headerTemplate: transformTemplate(config.headerTemplate || ''),
     footerTemplate: transformTemplate(config.footerTemplate || ''),
     printBackground: config.printBackground,
@@ -386,6 +403,8 @@ export function buildPdfOptions(config: PdfConfig): Record<string, unknown> {
     width: config.width,
     height: config.height,
     margin: config.margin,
+    outline: config.outline ?? true,
+    ...(config.preferCSSPageSize ? { preferCSSPageSize: true } : {}),
     timeout: 0,
   };
 }
@@ -479,20 +498,55 @@ export function buildPlantumlOptions(config: PlantumlConfig): { openMarker: stri
   };
 }
 
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 interface HtmlViewDataConfig {
   title: string;
+  author?: string;
   style: string;
   content: string;
   mermaidServer: string;
+  pagedPolyfillUrl?: string;
 }
 
+const MERMAID_CONTAINER_RE = /class=(?:"[^"]*\bmermaid\b[^"]*"|'[^']*\bmermaid\b[^']*')/;
+
 /** Builds the view model passed to the HTML template renderer. */
-export function buildHtmlViewData(config: HtmlViewDataConfig): { title: string; style: string; content: string; mermaid: string } {
+export function buildHtmlViewData(
+  config: HtmlViewDataConfig,
+): { title: string; authorMeta: string; style: string; content: string; mermaid: string; mermaidInit: string; pagedScripts: string } {
+  const hasMermaid = MERMAID_CONTAINER_RE.test(config.content);
+  const author = typeof config.author === 'string' ? config.author.trim() : '';
+  const pagedUrl = typeof config.pagedPolyfillUrl === 'string' ? config.pagedPolyfillUrl.trim() : '';
+
   return {
-    title: config.title,
+    title: escapeHtmlText(config.title),
+    authorMeta: author ? '\n<meta name="author" content="' + escapeHtmlText(author) + '">' : '',
     style: config.style,
     content: config.content,
-    mermaid: '<script src="' + config.mermaidServer + '"></script>',
+    mermaid: hasMermaid ? '\n<script src="' + escapeHtmlText(config.mermaidServer) + '"></script>' : '',
+    pagedScripts: pagedUrl
+      ? '\n<script>window.PagedConfig = { auto: false };</script>\n<script src="' + escapeHtmlText(pagedUrl) + '"></script>'
+      : '',
+    mermaidInit: hasMermaid
+      ? '\n  <script>\n'
+        + '    if (typeof mermaid !== \'undefined\') {\n'
+        + '      mermaid.initialize({\n'
+        + '        startOnLoad: true,\n'
+        + '        theme: document.body.classList.contains(\'vscode-dark\') || document.body.classList.contains(\'vscode-high-contrast\')\n'
+        + '            ? \'dark\'\n'
+        + '            : \'default\'\n'
+        + '      });\n'
+        + '    }\n'
+        + '  </script>'
+      : '',
   };
 }
 
@@ -534,6 +588,176 @@ export function parseFrontMatter(text: string): { data: Record<string, unknown>;
   return {
     data: isPlainRecord(data) ? data : {},
     content: content,
+  };
+}
+
+export type LayoutEngine = 'standard' | 'paged';
+export type LayoutPreset = 'none' | 'thesis' | 'book' | 'novel';
+
+export interface MarginConfig {
+  top: string;
+  right: string;
+  bottom: string;
+  left: string;
+  inner?: string;
+  outer?: string;
+}
+
+export interface DocumentExportSettings {
+  title: string;
+  author?: string;
+  format: string;
+  width: string;
+  height: string;
+  orientation: string;
+  margin: MarginConfig;
+  displayHeaderFooter: boolean;
+  headerTemplate: string;
+  footerTemplate: string;
+  styles: string[];
+  outline: boolean;
+  layoutEngine?: LayoutEngine;
+  layoutPreset?: LayoutPreset;
+  duplex?: boolean;
+}
+
+export interface ResolvedDocumentConfig extends DocumentExportSettings {
+  author: string;
+  layoutEngine: LayoutEngine;
+  layoutPreset: LayoutPreset;
+  duplex: boolean;
+}
+
+function pickString(value: unknown, fallback: string, requireNonEmpty = false): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  if (requireNonEmpty && value.trim().length === 0) {
+    return fallback;
+  }
+  return value;
+}
+
+function pickBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function pickStyles(value: unknown, fallback: string[]): string[] {
+  if (typeof value === 'string') {
+    return value.trim().length > 0 ? [value] : fallback;
+  }
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+    return value;
+  }
+  return fallback;
+}
+
+function pickLayoutEngine(value: unknown, fallback: LayoutEngine): LayoutEngine {
+  return value === 'standard' || value === 'paged' ? value : fallback;
+}
+
+function pickLayoutPreset(value: unknown, fallback: LayoutPreset): LayoutPreset {
+  return value === 'none' || value === 'thesis' || value === 'book' || value === 'novel' ? value : fallback;
+}
+
+/**
+ * Builds inline @page CSS rules from resolved page size, orientation, margins,
+ * and duplex settings for Paged.js mode.
+ */
+export function buildPagedPageCss(config: ResolvedDocumentConfig): string {
+  const sizeExpr = config.width && config.height
+    ? `${config.width} ${config.height}`
+    : `${config.format || 'A4'}${config.orientation === 'landscape' ? ' landscape' : ''}`;
+
+  const top = config.margin.top || '2cm';
+  const bottom = config.margin.bottom || '2cm';
+  const left = config.margin.left || '2cm';
+  const right = config.margin.right || '2cm';
+
+  let css = `@page {\n  size: ${sizeExpr};\n  margin: ${top} ${right} ${bottom} ${left};\n}`;
+  if (config.duplex) {
+    const inner = config.margin.inner || left;
+    const outer = config.margin.outer || right;
+    css += `\n@page :left {\n  margin-left: ${outer};\n  margin-right: ${inner};\n}`;
+    css += `\n@page :right {\n  margin-left: ${inner};\n  margin-right: ${outer};\n}`;
+    if (config.title) {
+      const safeTitle = config.title.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      css += `\n@page :left {\n  @top-left { content: "${safeTitle}"; font-size: 9pt; color: #555; }\n}`;
+    }
+    css += `\n@page :right {\n  @top-right { content: string(chapter-title); font-size: 9pt; color: #555; }\n}`;
+  }
+  return `<style>\n${css}\n</style>`;
+}
+
+/**
+ * Merges base VS Code export settings, optional book.yaml defaults, and
+ * per-document YAML front-matter overrides (`settings < bookConfig < frontMatter`),
+ * ignoring any front-matter fields with unexpected types.
+ */
+export function resolveDocumentConfig(
+  settings: DocumentExportSettings,
+  frontMatter: Record<string, unknown>,
+  bookConfig?: Partial<DocumentExportSettings>,
+): ResolvedDocumentConfig {
+  const base: DocumentExportSettings = bookConfig
+    ? {
+        title: bookConfig.title ?? settings.title,
+        author: bookConfig.author ?? settings.author,
+        format: bookConfig.format ?? settings.format,
+        width: bookConfig.width ?? settings.width,
+        height: bookConfig.height ?? settings.height,
+        orientation: bookConfig.orientation ?? settings.orientation,
+        margin: {
+          top: bookConfig.margin?.top ?? settings.margin.top,
+          right: bookConfig.margin?.right ?? settings.margin.right,
+          bottom: bookConfig.margin?.bottom ?? settings.margin.bottom,
+          left: bookConfig.margin?.left ?? settings.margin.left,
+          inner: bookConfig.margin?.inner ?? settings.margin.inner,
+          outer: bookConfig.margin?.outer ?? settings.margin.outer,
+        },
+        displayHeaderFooter: bookConfig.displayHeaderFooter ?? settings.displayHeaderFooter,
+        headerTemplate: bookConfig.headerTemplate ?? settings.headerTemplate,
+        footerTemplate: bookConfig.footerTemplate ?? settings.footerTemplate,
+        styles: bookConfig.styles ?? settings.styles,
+        outline: bookConfig.outline ?? settings.outline,
+        layoutEngine: bookConfig.layoutEngine ?? settings.layoutEngine,
+        layoutPreset: bookConfig.layoutPreset ?? settings.layoutPreset,
+        duplex: bookConfig.duplex ?? settings.duplex,
+      }
+    : settings;
+
+  const fmLayout = isPlainRecord(frontMatter.layout) ? frontMatter.layout : {};
+  const fmMargin = isPlainRecord(frontMatter.margin) ? frontMatter.margin : undefined;
+  const orientation = frontMatter.orientation === 'portrait' || frontMatter.orientation === 'landscape'
+    ? frontMatter.orientation
+    : base.orientation;
+
+  const innerMargin = fmMargin ? pickString(fmMargin.inner, base.margin.inner ?? '') : base.margin.inner;
+  const outerMargin = fmMargin ? pickString(fmMargin.outer, base.margin.outer ?? '') : base.margin.outer;
+
+  return {
+    title: pickString(frontMatter.title, base.title, true),
+    author: pickString(frontMatter.author, base.author ?? '', true),
+    format: pickString(frontMatter.format, base.format, true),
+    width: pickString(frontMatter.width, base.width),
+    height: pickString(frontMatter.height, base.height),
+    orientation,
+    margin: {
+      top: fmMargin ? pickString(fmMargin.top, base.margin.top) : base.margin.top,
+      right: fmMargin ? pickString(fmMargin.right, base.margin.right) : base.margin.right,
+      bottom: fmMargin ? pickString(fmMargin.bottom, base.margin.bottom) : base.margin.bottom,
+      left: fmMargin ? pickString(fmMargin.left, base.margin.left) : base.margin.left,
+      ...(innerMargin ? { inner: innerMargin } : {}),
+      ...(outerMargin ? { outer: outerMargin } : {}),
+    },
+    displayHeaderFooter: pickBoolean(frontMatter.displayHeaderFooter, base.displayHeaderFooter),
+    headerTemplate: pickString(frontMatter.headerTemplate, base.headerTemplate),
+    footerTemplate: pickString(frontMatter.footerTemplate, base.footerTemplate),
+    styles: pickStyles(frontMatter.styles, base.styles),
+    outline: pickBoolean(frontMatter.outline, base.outline),
+    layoutEngine: pickLayoutEngine(fmLayout.engine ?? frontMatter.layoutEngine, base.layoutEngine ?? 'standard'),
+    layoutPreset: pickLayoutPreset(fmLayout.preset ?? frontMatter.layoutPreset, base.layoutPreset ?? 'none'),
+    duplex: pickBoolean(fmLayout.duplex ?? frontMatter.duplex, base.duplex ?? false),
   };
 }
 
