@@ -1,5 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'assert';
+import fs from 'fs';
 import path from 'path';
 import * as utils from '../../src/utils';
 import * as logger from '../../src/logger';
@@ -2340,6 +2341,16 @@ describe('utils', function () {
       assert.ok(thesisIdx > pagedBaseIdx, 'thesis.css should load after paged-base.css');
       assert.ok(pageCssIdx > thesisIdx, '@page config CSS should load after preset');
       assert.ok(userIdx > pageCssIdx, 'user styles should load last to override presets');
+    });
+
+    it('should render TOC/LOF/LOT dot leaders and target-counter page numbers without CSS leader()', function () {
+      const baseDir = path.resolve(__dirname, '..', '..');
+      const pagedBaseCss = fs.readFileSync(path.join(baseDir, 'styles', 'presets', 'paged-base.css'), 'utf8');
+      const cssWithoutComments = pagedBaseCss.replace(/\/\*[\s\S]*?\*\//g, '');
+
+      assert.doesNotMatch(cssWithoutComments, /\bleader\s*\(/, 'leader() is unsupported in Chromium/Paged.js and drops content');
+      assert.match(pagedBaseCss, /nav\.toc a::before[\s\S]*border-bottom:\s*1pt dotted currentColor/);
+      assert.match(pagedBaseCss, /nav\.toc a::after[\s\S]*content:\s*target-counter\(attr\(href\),\s*page\)/);
     });
   });
 });

@@ -82,7 +82,10 @@ section.chapter > h2:first-child {
   string-set: chapter-title content(text);
 }
 
-/* Table of Contents, List of Figures, List of Tables with real page numbers */
+/* Table of Contents, List of Figures, List of Tables with real page numbers.
+   Paged.js supports target-counter() but not CSS leader(); Chromium drops the
+   entire content declaration when leader() is present, so render the dot leader
+   as a flex item between the link text (order: 0) and ::after page number. */
 nav.toc ul,
 nav.lof ul,
 nav.lot ul {
@@ -98,16 +101,29 @@ nav.toc a,
 nav.lof a,
 nav.lot a {
   display: flex;
-  justify-content: space-between;
+  align-items: flex-end;
   text-decoration: none;
   color: inherit;
+}
+
+nav.toc a::before,
+nav.lof a::before,
+nav.lot a::before {
+  content: "";
+  order: 1;
+  flex: 1;
+  min-width: 1em;
+  margin: 0 0.4em 0.28em;
+  border-bottom: 1pt dotted currentColor;
+  opacity: 0.55;
 }
 
 nav.toc a::after,
 nav.lof a::after,
 nav.lot a::after {
-  content: leader('.') target-counter(attr(href), page);
-  margin-left: 0.5em;
+  content: target-counter(attr(href), page);
+  order: 2;
+  flex-shrink: 0;
 }
 
 /* Page-bottom footnotes */
