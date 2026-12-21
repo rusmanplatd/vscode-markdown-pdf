@@ -135,7 +135,7 @@
           "command": "extension.markdown-pdf.diagnostics"
         },
         {
-          "when": "resourceLangId == markdown",
+          "when": "resourceLangId == markdown || resourceFilename =~ /^(markdown-pdf\\.)?book\\.yaml$/ || markdownPdf.hasBookManifest",
           "command": "extension.markdown-pdf.exportBook"
         },
         {
@@ -175,7 +175,7 @@
           "group": "markdown-pdf@6"
         },
         {
-          "when": "resourceLangId == markdown",
+          "when": "resourceLangId == markdown || resourceFilename =~ /^(markdown-pdf\\.)?book\\.yaml$/",
           "command": "extension.markdown-pdf.exportBook",
           "group": "markdown-pdf@7"
         },
@@ -183,6 +183,20 @@
           "when": "resourceLangId == markdown",
           "command": "extension.markdown-pdf.exportChapter",
           "group": "markdown-pdf@8"
+        }
+      ],
+      "editor/title": [
+        {
+          "when": "resourceFilename =~ /^(markdown-pdf\\.)?book\\.yaml$/",
+          "command": "extension.markdown-pdf.exportBook",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "when": "resourceFilename =~ /^(markdown-pdf\\.)?book\\.yaml$/",
+          "command": "extension.markdown-pdf.exportBook",
+          "group": "markdown-pdf@1"
         }
       ],
       "view/title": [

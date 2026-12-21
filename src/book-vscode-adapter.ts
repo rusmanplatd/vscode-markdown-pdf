@@ -130,6 +130,16 @@ export class BookAuthoringController implements vscode.Disposable {
           this.refreshAllOpenDiagnostics();
         }
       }),
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        if (!editor || editor.document.uri.scheme !== 'file') {
+          return;
+        }
+        const wsFolder = vscode.workspace.getWorkspaceFolder(editor.document.uri);
+        const found = discoverBookManifest(editor.document.uri.fsPath, wsFolder?.uri.fsPath);
+        if (found && found !== this.index.manifest?.manifestPath) {
+          this.activateWithManifest(found);
+        }
+      }),
     );
 
     const watcher = vscode.workspace.createFileSystemWatcher('**/{book.yaml,markdown-pdf.book.yaml,*.bib}');
@@ -238,6 +248,10 @@ export class BookAuthoringController implements vscode.Disposable {
 
   getBookRoot(): string | undefined {
     return this.index.manifest?.bookRoot;
+  }
+
+  getActiveManifestPath(): string | undefined {
+    return this.index.manifest?.manifestPath;
   }
 
   getActiveChapterPath(node?: BookTreeNode): string | undefined {

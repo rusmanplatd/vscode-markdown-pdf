@@ -101,6 +101,50 @@ export function discoverBookManifest(startPath: string, workspaceRoot?: string):
   return null;
 }
 
+export interface BookExportTargetOptions {
+  mode: 'book' | 'chapter';
+  overridePath?: string;
+  activeFilePath?: string;
+  activeLanguageId?: string;
+  workspaceRoot?: string;
+  fallbackManifestPath?: string;
+}
+
+export type BookExportTargetResult =
+  | { ok: true; manifestPath: string; targetFilePath: string }
+  | { ok: false; reason: 'no-editor' | 'not-markdown' | 'no-manifest' };
+
+/**
+ * Resolves the target book manifest and source file for Export Book or Export Current Chapter.
+ * Allows book exports from book.yaml, any file inside a book folder, or a workspace fallback.
+ */
+export function resolveBookExportTarget(options: BookExportTargetOptions): BookExportTargetResult {
+  const { mode, overridePath, activeFilePath, activeLanguageId, workspaceRoot, fallbackManifestPath } = options;
+
+  if (mode === 'chapter') {
+    const targetFilePath = overridePath || activeFilePath;
+    if (!targetFilePath) {
+      return { ok: false, reason: 'no-editor' };
+    }
+    if (!overridePath && activeLanguageId !== 'markdown') {
+      return { ok: false, reason: 'not-markdown' };
+    }
+    const manifestPath = discoverBookManifest(targetFilePath, workspaceRoot);
+    if (!manifestPath) {
+      return { ok: false, reason: 'no-manifest' };
+    }
+    return { ok: true, manifestPath, targetFilePath };
+  }
+
+  const candidatePath = overridePath || activeFilePath;
+  const discovered = candidatePath ? discoverBookManifest(candidatePath, workspaceRoot) : null;
+  const manifestPath = discovered || fallbackManifestPath || null;
+  if (!manifestPath) {
+    return { ok: false, reason: 'no-manifest' };
+  }
+  return { ok: true, manifestPath, targetFilePath: manifestPath };
+}
+
 function resolveBookAssetPath(rawPath: string, bookRoot: string): string {
   if (/^https?:\/\//i.test(rawPath) || path.isAbsolute(rawPath)) {
     return rawPath;

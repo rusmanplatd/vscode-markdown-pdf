@@ -3,7 +3,7 @@ import { describe, it, before, after } from 'node:test';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { discoverBookManifest, loadBookManifest } from '../../src/book-manifest';
+import { discoverBookManifest, loadBookManifest, resolveBookExportTarget } from '../../src/book-manifest';
 
 describe('book-manifest', () => {
   let tmpRoot: string;
@@ -111,5 +111,62 @@ describe('book-manifest', () => {
       () => loadBookManifest(manifestPath),
       /chapters\/99-missing\.md/,
     );
+  });
+
+  it('resolves book export targets from book.yaml, non-markdown files, or workspace fallback', () => {
+    const bookDir = path.join(tmpRoot, 'export-target');
+    const chaptersDir = path.join(bookDir, 'chapters');
+    fs.mkdirSync(chaptersDir, { recursive: true });
+    const manifestPath = path.join(bookDir, 'book.yaml');
+    const chapterPath = path.join(chaptersDir, '01.md');
+    fs.writeFileSync(manifestPath, 'sections:\n  mainmatter:\n    - chapters/01.md');
+    fs.writeFileSync(chapterPath, '# Ch 1');
+
+    // Exporting book while book.yaml is the active editor (YAML language)
+    const fromManifest = resolveBookExportTarget({
+      mode: 'book',
+      activeFilePath: manifestPath,
+      activeLanguageId: 'yaml',
+      workspaceRoot: tmpRoot,
+    });
+    assert.deepEqual(fromManifest, {
+      ok: true,
+      manifestPath,
+      targetFilePath: manifestPath,
+    });
+
+    // Exporting book with no active editor using workspace fallback
+    const fromFallback = resolveBookExportTarget({
+      mode: 'book',
+      workspaceRoot: tmpRoot,
+      fallbackManifestPath: manifestPath,
+    });
+    assert.deepEqual(fromFallback, {
+      ok: true,
+      manifestPath,
+      targetFilePath: manifestPath,
+    });
+
+    // Exporting chapter still requires a markdown document when no node override is passed
+    const chapterFromYaml = resolveBookExportTarget({
+      mode: 'chapter',
+      activeFilePath: manifestPath,
+      activeLanguageId: 'yaml',
+      workspaceRoot: tmpRoot,
+    });
+    assert.deepEqual(chapterFromYaml, { ok: false, reason: 'not-markdown' });
+
+    // Exporting chapter from an active markdown file succeeds
+    const chapterFromMd = resolveBookExportTarget({
+      mode: 'chapter',
+      activeFilePath: chapterPath,
+      activeLanguageId: 'markdown',
+      workspaceRoot: tmpRoot,
+    });
+    assert.deepEqual(chapterFromMd, {
+      ok: true,
+      manifestPath,
+      targetFilePath: chapterPath,
+    });
   });
 });
