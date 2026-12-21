@@ -26,7 +26,7 @@ import { AcademicConfig, AcademicIndex, AcademicNumberingMode, indexMarkdownSour
 import { markdownItCrossref } from './markdown-it-crossref';
 import { markdownItLists } from './markdown-it-lists';
 import { CitationManager, markdownItCitations } from './citations';
-import { BookAcademicConfig, discoverBookManifest, loadBookManifest, resolveBookExportTarget } from './book-manifest';
+import { BookAcademicConfig, discoverBookManifest, loadBookManifest, MANIFEST_FILENAMES, resolveBookExportTarget } from './book-manifest';
 import { assembleBook } from './book-assembler';
 import { BookAuthoringController } from './book-vscode-adapter';
 import { BookTreeNode } from './book-tree-view';
@@ -225,7 +225,7 @@ function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): ut
   };
 }
 
-async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: string): Promise<void> {
+async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: string, optionType = 'settings'): Promise<void> {
   try {
     const editor = vscode.window.activeTextEditor;
     const activeUri = editor?.document.uri;
@@ -272,7 +272,7 @@ async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: st
     }
 
     const manifest = loadBookManifest(manifestPath);
-    const types = utils.resolveExportTypes('settings', vscode.workspace.getConfiguration('markdown-pdf')['type']);
+    const types = utils.resolveExportTypes(optionType, vscode.workspace.getConfiguration('markdown-pdf')['type']);
     if (!types || types.length === 0) {
       reportError({ operation: 'Unsupported output format. Supported: html, pdf, png, jpeg.', where: 'exportBookProject()' });
       return;
@@ -410,9 +410,14 @@ async function markdownPdf(option_type: string, isOnSave = false): Promise<void>
       return;
     }
 
-    // check markdown mode
+    // check markdown mode (or book manifest when triggered manually)
     const mode = editor.document.languageId;
     if (mode != 'markdown') {
+      const activePath = editor.document.uri.scheme === 'file' ? editor.document.uri.fsPath : '';
+      if (!isOnSave && activePath && (MANIFEST_FILENAMES as readonly string[]).includes(path.basename(activePath))) {
+        await exportBookProject('book', activePath, option_type);
+        return;
+      }
       logger.logWarn('Export aborted: active document is not markdown (languageId=' + mode + ').');
       vscode.window.showWarningMessage('It is not a markdown mode!');
       return;
