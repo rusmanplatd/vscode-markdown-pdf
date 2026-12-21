@@ -129,8 +129,15 @@ export function assembleBook(options: AssembleBookOptions): AssembledBook {
   const isDraftMode = targetChapterPath !== null;
   const hasParts = manifest.sections.mainmatter.some((entry) => typeof entry !== 'string');
 
-  // Optional Pass 1: index all mainmatter chapters in order (even in single-chapter draft mode)
+  // Optional Pass 1: index all sections in order (even in single-chapter draft mode)
   if (indexChapter) {
+    for (const entry of manifest.sections.frontmatter) {
+      if (!RESERVED_SECTION_TOKENS.has(entry)) {
+        const absPath = path.resolve(manifest.bookRoot, entry);
+        const parsed = parseFrontMatter(fs.readFileSync(absPath, 'utf8'));
+        indexChapter(parsed.content, absPath, 0);
+      }
+    }
     let pass1Chapter = 0;
     for (const entry of manifest.sections.mainmatter) {
       const chapters = typeof entry === 'string' ? [entry] : entry.chapters;
@@ -139,6 +146,13 @@ export function assembleBook(options: AssembleBookOptions): AssembledBook {
         const absPath = path.resolve(manifest.bookRoot, ch);
         const parsed = parseFrontMatter(fs.readFileSync(absPath, 'utf8'));
         indexChapter(parsed.content, absPath, pass1Chapter);
+      }
+    }
+    for (const entry of manifest.sections.backmatter) {
+      if (!RESERVED_SECTION_TOKENS.has(entry)) {
+        const absPath = path.resolve(manifest.bookRoot, entry);
+        const parsed = parseFrontMatter(fs.readFileSync(absPath, 'utf8'));
+        indexChapter(parsed.content, absPath, 0);
       }
     }
   }
