@@ -19,24 +19,6 @@ These rules apply only to plan/spec files managed by the `superpowers` plugin un
 - README bottom section is `## [Change Log](CHANGELOG.md)` with only a pointer sentence — no CHANGELOG excerpts.
 - Do not introduce a separate `RELEASE_NOTES.md` layer (a 2026-04-20 design attempt was rejected; see `docs/superpowers/specs/20260420-03-release-notes-file-design.md`).
 
-# Development Workflow
-
-This repository follows the GitFlow branching model without `hotfix/*`. All bug fixes go through `develop` via `bugfix/*`. `master` is updated only when publishing to the VS Code Marketplace, so it always reflects the latest published release.
-
-Branches (all working branches are created from `develop` and merged back into `develop`):
-
-- `master`: production — matches the latest Marketplace release
-- `develop`: integration
-- `feature/<name>`, `release/<version>`, `bugfix/<name>`: working branches
-
-Rules:
-
-- Do not change this branching model. Do not use `hotfix/*`, and do not assume `main` exists.
-- Never delete `develop`. Never commit directly to `master` or `develop` — all changes arrive via merges. When changes need to be committed while on `develop`, ask the user which branch type (`feature/*`, `release/*`, or `bugfix/*`) to create first.
-- Update `master` only by merging from `develop` at Marketplace publish time. Never merge `release/*` or any other branch directly into `master`.
-- Before any merge operation (integration into another branch, including `git merge` and PR merges), show a confirmation message and wait for user approval — even in auto-accept mode.
-- When delegating to subagents, always pass the current branch name and require them to stay on it.
-
 # Release Process
 
 The full step-by-step procedure for cutting a Marketplace release (release branch → master merge → tag → GitHub Release → `vsce publish`) lives in [`docs/release-process.md`](docs/release-process.md). Reference it whenever a `release/x.x.x` branch is being prepared.
