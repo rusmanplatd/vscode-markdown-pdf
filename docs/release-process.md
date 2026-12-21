@@ -18,7 +18,7 @@ A release goes through five stages:
 2. **Pre-publish smoke test** — install a verification vsix locally.
 3. **Master integration** — merge into `master`, tag, push.
 4. **GitHub Release** — create release page with the vsix as asset.
-5. **Marketplace publication** — `vsce publish`.
+5. **Marketplace publication** — `vsce publish` (VS Code Marketplace) and `ovsx publish` (Open VSX Registry), or automated via GitHub Actions on tag push.
 
 Each step from 3 onward is irreversible in practice — confirm with the user before every push / publish.
 
@@ -27,7 +27,8 @@ Each step from 3 onward is irreversible in practice — confirm with the user be
 Before starting:
 
 1. `vsce verify-pat yzane` succeeds (the credential-store warning on Linux/WSL is harmless).
-2. `gh auth status` succeeds.
+2. `OVSX_PAT` is available for Open VSX (`npx ovsx publish --help` / namespace `yzane` claimed on https://open-vsx.org).
+3. `gh auth status` succeeds.
 3. `CHANGELOG.md` has a `## x.x.x (YYYY/MM/DD)` entry with all placeholder text resolved.
 4. `README.md` / `README.ja.md` have their `### x.x.x` headings under "What's New" and "Breaking Changes" / "仕様変更" confirmed.
 5. `develop` is in sync with `origin/develop`.
@@ -141,17 +142,34 @@ Verify at `https://github.com/yzane/vscode-markdown-pdf/releases/tag/x.x.x`:
 - Body matches the CHANGELOG entry verbatim.
 - vsix asset is downloadable.
 
-## Step 5 — Marketplace publication
+## Step 5 — Marketplace publication (VS Code & Open VSX)
 
-Reuse the production vsix from Step 3 so the Marketplace bytes match the GitHub Release asset exactly:
+Reuse the production vsix from Step 3 so both registries receive the exact same bytes as the GitHub Release asset:
+
+### Automated (GitHub Actions)
+
+Pushing an unprefixed `x.x.x` tag triggers [`.github/workflows/publish.yml`](../.github/workflows/publish.yml), which builds, runs `npm run check` and `npm run test:unit`, packages the `.vsix`, attaches it to the GitHub Release, and publishes to both registries using repository secrets:
+
+- `VSCE_PAT` — Azure DevOps Personal Access Token with **Marketplace → Manage** scope for publisher `yzane`.
+- `OVSX_PAT` — Open VSX Access Token for namespace `yzane` (generated at https://open-vsx.org/user-settings/tokens).
+
+You can also trigger **Publish Extension** manually via `workflow_dispatch` (with `target`: `both` | `vscode` | `openvsx`, and `dry_run`: `true` | `false`).
+
+### Manual
 
 ```bash
+# 1. Microsoft Visual Studio Code Marketplace
 vsce publish --packagePath markdown-pdf-x.x.x.vsix
+
+# 2. Open VSX Registry
+npx --yes ovsx publish markdown-pdf-x.x.x.vsix -p "$OVSX_PAT"
 ```
 
-Expected: `DONE  Published yzane.markdown-pdf vx.x.x.`. Marketplace propagation takes a few minutes.
+Expected: `DONE  Published yzane.markdown-pdf vx.x.x.` (VS Code Marketplace) and `Published yzane.markdown-pdf vx.x.x` (Open VSX). Propagation takes a few minutes.
 
-Verify at https://marketplace.visualstudio.com/items?itemName=yzane.markdown-pdf
+Verify at:
+- https://marketplace.visualstudio.com/items?itemName=yzane.markdown-pdf
+- https://open-vsx.org/extension/yzane/markdown-pdf
 
 ## Post-publish hygiene
 
