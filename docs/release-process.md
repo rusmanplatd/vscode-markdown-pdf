@@ -1,6 +1,6 @@
 # Release Process
 
-Step-by-step procedure for cutting a Marketplace release of `yzane.markdown-pdf`. Follow this whenever a new `release/x.x.x` branch is being prepared.
+Step-by-step procedure for cutting a Marketplace release of `rusmanplatd.markdown-pdf`. Follow this whenever a new `release/x.x.x` branch is being prepared.
 
 ## Overview
 
@@ -26,8 +26,8 @@ Each step from 3 onward is irreversible in practice — confirm with the user be
 
 Before starting:
 
-1. `vsce verify-pat yzane` succeeds (the credential-store warning on Linux/WSL is harmless).
-2. `OVSX_PAT` is available for Open VSX (`npx ovsx publish --help` / namespace `yzane` claimed on https://open-vsx.org).
+1. `vsce verify-pat rusmanplatd` succeeds (the credential-store warning on Linux/WSL is harmless).
+2. `OVSX_PAT` is available for Open VSX (`npx ovsx publish --help` / namespace `rusmanplatd` claimed on https://open-vsx.org).
 3. `gh auth status` succeeds.
 3. `CHANGELOG.md` has a `## x.x.x (YYYY/MM/DD)` entry with all placeholder text resolved.
 4. `README.md` / `README.ja.md` have their `### x.x.x` headings under "What's New" and "Breaking Changes" / "仕様変更" confirmed.
@@ -150,8 +150,8 @@ Reuse the production vsix from Step 3 so both registries receive the exact same 
 
 Pushing an unprefixed `x.x.x` tag triggers [`.github/workflows/publish.yml`](../.github/workflows/publish.yml), which builds, runs `npm run check` and `npm run test:unit`, packages the `.vsix`, attaches it to the GitHub Release, and publishes to both registries using repository secrets:
 
-- `VSCE_PAT` — Azure DevOps Personal Access Token with **Marketplace → Manage** scope for publisher `yzane`.
-- `OVSX_PAT` — Open VSX Access Token for namespace `yzane` (generated at https://open-vsx.org/user-settings/tokens).
+- `VSCE_PAT` — Azure DevOps Personal Access Token with **Marketplace → Manage** scope for publisher `rusmanplatd`.
+- `OVSX_PAT` — Open VSX Access Token for namespace `rusmanplatd` (generated at https://open-vsx.org/user-settings/tokens).
 
 You can also trigger **Publish Extension** manually via `workflow_dispatch` (with `target`: `both` | `vscode` | `openvsx`, and `dry_run`: `true` | `false`).
 
@@ -165,11 +165,11 @@ vsce publish --packagePath markdown-pdf-x.x.x.vsix
 npx --yes ovsx publish markdown-pdf-x.x.x.vsix -p "$OVSX_PAT"
 ```
 
-Expected: `DONE  Published yzane.markdown-pdf vx.x.x.` (VS Code Marketplace) and `Published yzane.markdown-pdf vx.x.x` (Open VSX). Propagation takes a few minutes.
+Expected: `DONE  Published rusmanplatd.markdown-pdf vx.x.x.` (VS Code Marketplace) and `Published rusmanplatd.markdown-pdf vx.x.x` (Open VSX). Propagation takes a few minutes.
 
 Verify at:
-- https://marketplace.visualstudio.com/items?itemName=yzane.markdown-pdf
-- https://open-vsx.org/extension/yzane/markdown-pdf
+- https://marketplace.visualstudio.com/items?itemName=rusmanplatd.markdown-pdf
+- https://open-vsx.org/extension/rusmanplatd/markdown-pdf
 
 ## Post-publish hygiene
 
@@ -200,13 +200,13 @@ Run through this **before** Step 3 to avoid wasting a publication cycle. Full ba
 
 | Check | Command |
 |---|---|
-| vsce auth | `vsce verify-pat yzane` |
+| vsce auth | `vsce verify-pat rusmanplatd` |
 | Files vsce will ship | `vsce ls` |
 | Remote tag exists | `git ls-remote origin refs/tags/x.x.x` |
 | Production vsix content | `unzip -l markdown-pdf-x.x.x.vsix \| head -30` |
 | README image base URL | `unzip -p markdown-pdf-x.x.x.vsix extension/readme.md \| grep raw/HEAD` |
 | GitHub Release | `gh release view x.x.x` |
-| Marketplace listing | https://marketplace.visualstudio.com/items?itemName=yzane.markdown-pdf |
+| Marketplace listing | https://marketplace.visualstudio.com/items?itemName=rusmanplatd.markdown-pdf |
 
 ## Rollback
 
