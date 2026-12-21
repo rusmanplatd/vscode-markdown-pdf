@@ -820,6 +820,7 @@ function makeHtml(
  */
 function exportHtml(data: string, filename: string): void {
   try {
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
     fs.writeFileSync(filename, data, 'utf-8');
   } catch (error) {
     reportError({ operation: 'Failed to write the HTML file.', where: 'exportHtml()', error, classify: true });
@@ -850,6 +851,12 @@ function exportPdf(
 
   if (!exportFilename) {
     return Promise.resolve();  // getOutputDir already showed an error toast
+  }
+  try {
+    fs.mkdirSync(path.dirname(exportFilename), { recursive: true });
+  } catch (error) {
+    reportError({ operation: 'Failed to create the output directory.', where: 'exportPdf()', error, classify: true });
+    return Promise.resolve();
   }
   ctx.outputPath = exportFilename;
   logger.logInfo('Output: ' + diagnostics.maskHomePath(exportFilename, homeDir));
