@@ -26,7 +26,7 @@ import { AcademicConfig, AcademicIndex, AcademicNumberingMode, indexMarkdownSour
 import { markdownItCrossref } from './markdown-it-crossref';
 import { markdownItLists } from './markdown-it-lists';
 import { CitationManager, markdownItCitations } from './citations';
-import { BookAcademicConfig, discoverBookManifest, loadBookManifest } from './book-manifest';
+import { BookAcademicConfig, discoverBookManifest, loadBookManifest, resolveBookExportTarget } from './book-manifest';
 import { assembleBook } from './book-assembler';
 import { BookAuthoringController } from './book-vscode-adapter';
 import { BookTreeNode } from './book-tree-view';
@@ -35,6 +35,7 @@ import puppeteer from 'puppeteer-core';
 const EXTENSION_ROOT = path.join(__dirname, '..');
 let INSTALL_CHECK = false;
 let extensionContext: vscode.ExtensionContext | null = null;
+let bookController: BookAuthoringController | null = null;
 const CLOSE_BROWSER_TIMEOUT_MS = 5000;
 
 function getExtensionCacheDir(): string {
@@ -110,14 +111,17 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('extension.markdown-pdf.jpeg', async function () { await markdownPdf('jpeg'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.all', async function () { await markdownPdf('all'); }),
     vscode.commands.registerCommand('extension.markdown-pdf.diagnostics', outputDiagnostics),
-    vscode.commands.registerCommand('extension.markdown-pdf.exportBook', async function () { await exportBookProject('book'); }),
+    vscode.commands.registerCommand('extension.markdown-pdf.exportBook', async function (arg?: vscode.Uri | BookTreeNode) {
+      const overridePath = arg instanceof vscode.Uri ? arg.fsPath : arg?.filePath;
+      await exportBookProject('book', overridePath);
+    }),
     vscode.commands.registerCommand('extension.markdown-pdf.exportChapter', async function (node?: BookTreeNode) { await exportBookProject('chapter', node?.filePath); }),
   ];
   commands.forEach(function (command) {
     context.subscriptions.push(command);
   });
 
-  new BookAuthoringController(context);
+  bookController = new BookAuthoringController(context);
 
   const isConvertOnSave = vscode.workspace.getConfiguration('markdown-pdf')['convertOnSave'];
   if (isConvertOnSave) {
@@ -223,37 +227,47 @@ function readWorkspaceExportSettings(uri: vscode.Uri, fallbackTitle: string): ut
 
 async function exportBookProject(mode: 'book' | 'chapter', overrideFilePath?: string): Promise<void> {
   try {
-    let uri: vscode.Uri;
-    let mdfilename: string;
+    const editor = vscode.window.activeTextEditor;
+    const activeUri = editor?.document.uri;
+    const activeFilePath = activeUri?.scheme === 'file' ? activeUri.fsPath : undefined;
+    const targetUri = overrideFilePath ? vscode.Uri.file(overrideFilePath) : activeUri;
+    const workspaceFolder = targetUri ? vscode.workspace.getWorkspaceFolder(targetUri) : undefined;
 
-    if (overrideFilePath) {
-      mdfilename = overrideFilePath;
-      uri = vscode.Uri.file(mdfilename);
-    } else {
-      const editor = vscode.window.activeTextEditor;
-      if (!editor) {
+    let fallbackManifestPath = bookController?.getActiveManifestPath();
+    if (mode === 'book' && !fallbackManifestPath) {
+      const manifests = await vscode.workspace.findFiles('**/{markdown-pdf.book.yaml,book.yaml}', '**/node_modules/**', 1);
+      if (manifests.length > 0) {
+        fallbackManifestPath = manifests[0].fsPath;
+      }
+    }
+
+    const target = resolveBookExportTarget({
+      mode,
+      overridePath: overrideFilePath,
+      activeFilePath,
+      activeLanguageId: editor?.document.languageId,
+      workspaceRoot: workspaceFolder?.uri.fsPath,
+      fallbackManifestPath,
+    });
+
+    if (!target.ok) {
+      if (target.reason === 'no-editor') {
         logger.logWarn('Book export aborted: no active editor.');
         vscode.window.showWarningMessage('No active Editor!');
-        return;
-      }
-      if (editor.document.languageId !== 'markdown') {
+      } else if (target.reason === 'not-markdown') {
         logger.logWarn('Book export aborted: active document is not markdown.');
         vscode.window.showWarningMessage('It is not a markdown mode!');
-        return;
+      } else {
+        vscode.window.showWarningMessage('No book.yaml or markdown-pdf.book.yaml found in workspace.');
       }
-
-      uri = editor.document.uri;
-      mdfilename = uri.fsPath;
-    }
-    if (!utils.isExistsPath(mdfilename)) {
-      vscode.window.showWarningMessage('Please save the file to a local folder before exporting.');
       return;
     }
 
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
-    const manifestPath = discoverBookManifest(mdfilename, workspaceFolder ? workspaceFolder.uri.fsPath : undefined);
-    if (!manifestPath) {
-      vscode.window.showWarningMessage('No book.yaml or markdown-pdf.book.yaml found in workspace.');
+    const manifestPath = target.manifestPath;
+    const mdfilename = target.targetFilePath;
+    const uri = vscode.Uri.file(mdfilename);
+    if (!utils.isExistsPath(mdfilename)) {
+      vscode.window.showWarningMessage('Please save the file to a local folder before exporting.');
       return;
     }
 
